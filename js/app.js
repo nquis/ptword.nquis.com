@@ -208,7 +208,12 @@
     repeatIds: new Set(),           // Verbs user clicked "Daha değil!" on in this session
     animating: false,
     lastAction: null,               // { type: 'learned'|'repeat', verbId, prevQueue }
-    undoTimer: null
+    undoTimer: null,
+    user: null,                     // { id, email, name, avatarUrl } when signed in
+    googleClientId: null,
+    authConfigured: false,
+    syncState: 'idle',              // 'idle' | 'syncing' | 'synced' | 'error'
+    gsiInitialized: false
   };
 
   /* ==================== DOM REFS ==================== */
@@ -228,6 +233,10 @@
     chaptersBtnLabel: document.getElementById('chapters-btn-label'),
     btnStats: document.getElementById('btn-stats'),
     statCounter: document.getElementById('stat-counter'),
+    btnAccount: document.getElementById('btn-account'),
+    avatarGuestIco: document.getElementById('avatar-guest-ico'),
+    headerAvatarImg: document.getElementById('header-avatar-img'),
+    headerSyncDot: document.getElementById('header-sync-dot'),
     progressFill: document.getElementById('progress-fill'),
     progressRole: document.getElementById('progress-bar-role'),
 
@@ -239,6 +248,16 @@
 
     modal: document.getElementById('chapters-modal'),
     btnCloseModal: document.getElementById('btn-close-modal'),
+    authLoggedOut: document.getElementById('auth-logged-out'),
+    authLoggedIn: document.getElementById('auth-logged-in'),
+    googleSigninBtn: document.getElementById('google-signin-btn'),
+    authUnconfigured: document.getElementById('auth-unconfigured'),
+    modalAvatarImg: document.getElementById('modal-avatar-img'),
+    modalAvatarFallback: document.getElementById('modal-avatar-fallback'),
+    modalUserName: document.getElementById('modal-user-name'),
+    modalUserEmail: document.getElementById('modal-user-email'),
+    btnLogout: document.getElementById('btn-logout'),
+    syncStatusLine: document.getElementById('sync-status-line'),
     modalStatBig: document.getElementById('modal-stat-big'),
     modalStatPct: document.getElementById('modal-stat-pct'),
     modalStatFill: document.getElementById('modal-stat-fill'),
@@ -343,7 +362,69 @@
     el.modalStatFill.style.width = `${totalPct}%`;
     el.modalRemaining.textContent = `Kalan: ${TOTAL_VERBS - totalLearned} fiil`;
     el.modalRepeat.textContent = `Tekrar kuyruğu: ${state.repeatIds.size}`;
-    el.storageBadge.textContent = Storage.cookiesEnabled ? '🍪 Cookie Kayıtlı' : '💾 Yerel Kayıt';
+    if (state.user) {
+      el.storageBadge.textContent = '☁️ Bulut DB Kayıtlı';
+      el.storageBadge.classList.add('is-cloud');
+      el.btnResetAsk.textContent = '↺ İlerlemeyi Sıfırla (Bulut & Cookie)';
+    } else {
+      el.storageBadge.textContent = Storage.cookiesEnabled ? '🍪 Cookie Kayıtlı' : '💾 Yerel Kayıt';
+      el.storageBadge.classList.remove('is-cloud');
+      el.btnResetAsk.textContent = "↺ İlerlemeyi Sıfırla (Cookie'yi Temizle)";
+    }
+    updateAuthUI();
+  }
+
+  function updateAuthUI() {
+    if (state.user) {
+      el.btnAccount.classList.add('is-signed-in');
+      el.headerSyncDot.classList.remove('hidden', 'is-syncing', 'is-error');
+      if (state.syncState === 'syncing') el.headerSyncDot.classList.add('is-syncing');
+      else if (state.syncState === 'error') el.headerSyncDot.classList.add('is-error');
+
+      if (state.user.avatarUrl) {
+        el.headerAvatarImg.src = state.user.avatarUrl;
+        el.headerAvatarImg.classList.remove('hidden');
+        el.avatarGuestIco.classList.add('hidden');
+        el.modalAvatarImg.src = state.user.avatarUrl;
+        el.modalAvatarImg.classList.remove('hidden');
+        el.modalAvatarFallback.classList.add('hidden');
+      } else {
+        el.headerAvatarImg.classList.add('hidden');
+        el.avatarGuestIco.classList.remove('hidden');
+        el.modalAvatarImg.classList.add('hidden');
+        el.modalAvatarFallback.textContent = (state.user.name || state.user.email || 'U').charAt(0).toUpperCase();
+        el.modalAvatarFallback.classList.remove('hidden');
+      }
+
+      el.modalUserName.textContent = state.user.name || 'Kullanıcı';
+      el.modalUserEmail.textContent = state.user.email || '';
+      el.authLoggedOut.classList.add('hidden');
+      el.authLoggedIn.classList.remove('hidden');
+
+      if (state.syncState === 'syncing') {
+        el.syncStatusLine.textContent = '⟳ Bulut veritabanına kaydediliyor...';
+      } else if (state.syncState === 'error') {
+        el.syncStatusLine.textContent = "⚠️ Çevrimdışı — ilerleme geçici olarak Cookie'de";
+      } else {
+        el.syncStatusLine.textContent = '☁️ Bulut veritabanı (Cloudflare D1) ile senkronize';
+      }
+    } else {
+      el.btnAccount.classList.remove('is-signed-in');
+      el.headerAvatarImg.classList.add('hidden');
+      el.avatarGuestIco.classList.remove('hidden');
+      el.headerSyncDot.classList.add('hidden');
+      el.authLoggedIn.classList.add('hidden');
+      el.authLoggedOut.classList.remove('hidden');
+
+      if (state.authConfigured && state.googleClientId) {
+        el.googleSigninBtn.classList.remove('hidden');
+        el.authUnconfigured.classList.add('hidden');
+        CloudSync.renderGoogleButton();
+      } else {
+        el.googleSigninBtn.classList.add('hidden');
+        el.authUnconfigured.classList.remove('hidden');
+      }
+    }
   }
 
   function createCardElement(verb, layerClass) {
@@ -469,6 +550,7 @@
       state.learned.add(verbId);
       state.repeatIds.delete(verbId);
       Storage.saveLearned(state.learned);
+      CloudSync.scheduleSave();
       state.queue.shift();
       state.lastAction = { type: 'learned', verbId, prevQueue };
     } else {
@@ -510,6 +592,7 @@
     if (type === 'learned') {
       state.learned.delete(verbId);
       Storage.saveLearned(state.learned);
+      CloudSync.scheduleSave();
     } else {
       state.repeatIds.delete(verbId);
     }
@@ -674,6 +757,7 @@
     state.lastAction = null;
     hideUndoButton();
     Storage.savePrefs({ chapter: state.chapter, shuffle: state.shuffle });
+    CloudSync.scheduleSave();
     buildQueue();
     renderDeck();
   }
@@ -683,6 +767,7 @@
     state.lastAction = null;
     hideUndoButton();
     Storage.savePrefs({ chapter: state.chapter, shuffle: state.shuffle });
+    CloudSync.scheduleSave();
     buildQueue();
     renderDeck();
     if (!el.modal.classList.contains('hidden')) {
@@ -698,6 +783,7 @@
       state.learned.clear();
       state.repeatIds.clear();
       Storage.clearLearned();
+      CloudSync.deleteProgress();
       showToast('Tüm ilerleme sıfırlandı');
     } else {
       getScopeVerbs().forEach((v) => {
@@ -705,6 +791,7 @@
         state.repeatIds.delete(v.id);
       });
       Storage.saveLearned(state.learned);
+      CloudSync.scheduleSave();
       showToast(`Bölüm ${state.chapter} sıfırlandı`);
     }
     state.lastAction = null;
@@ -717,13 +804,213 @@
     state.learned.clear();
     state.repeatIds.clear();
     Storage.clearLearned();
+    CloudSync.deleteProgress();
     state.lastAction = null;
     hideUndoButton();
     buildQueue();
     renderDeck();
     closeModal();
-    showToast('Cookie temizlendi, tüm fiiller sıfırlandı');
+    showToast(state.user ? 'Bulut ve yerel ilerleme sıfırlandı' : 'Cookie temizlendi, tüm fiiller sıfırlandı');
   }
+
+  /* ==================== CLOUD SYNC & GOOGLE IDENTITY SERVICES ==================== */
+  const CloudSync = {
+    saveTimer: null,
+
+    async init() {
+      if (window.location.protocol === 'file:') {
+        state.authConfigured = false;
+        updateAuthUI();
+        return;
+      }
+      try {
+        const [cfgRes, meRes] = await Promise.all([
+          fetch('/api/config', { credentials: 'same-origin' }),
+          fetch('/api/auth/me', { credentials: 'same-origin' }),
+        ]);
+
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          state.googleClientId = cfg.googleClientId || null;
+          state.authConfigured = Boolean(cfg.configured && cfg.googleClientId);
+        }
+
+        if (meRes.ok) {
+          const me = await meRes.json();
+          if (me.user) {
+            this.applyCloudSession(me.user, me.progress);
+          }
+        }
+      } catch {
+        // Offline or static-only server: keep running seamlessly in Cookie mode
+        state.authConfigured = false;
+      }
+      updateHeaderAndStats();
+      this.waitForGsiAndRender();
+    },
+
+    applyCloudSession(user, progress) {
+      state.user = user;
+      state.syncState = 'synced';
+      if (progress) {
+        state.learned = Storage.decodeBitmask(progress.learnedMask || '');
+        state.chapter = Number.isInteger(progress.chapter) ? progress.chapter : 0;
+        state.shuffle = Boolean(progress.shuffle);
+        Storage.saveLearned(state.learned);
+        Storage.savePrefs({ chapter: state.chapter, shuffle: state.shuffle });
+        buildQueue();
+        renderDeck();
+      }
+    },
+
+    waitForGsiAndRender(attempts = 0) {
+      if (!state.authConfigured || !state.googleClientId || state.user) return;
+      if (window.google && window.google.accounts && window.google.accounts.id) {
+        if (!state.gsiInitialized) {
+          window.google.accounts.id.initialize({
+            client_id: state.googleClientId,
+            callback: (resp) => this.handleGoogleCredential(resp),
+            auto_select: false,
+            cancel_on_tap_outside: true,
+          });
+          state.gsiInitialized = true;
+        }
+        this.renderGoogleButton();
+      } else if (attempts < 25) {
+        setTimeout(() => this.waitForGsiAndRender(attempts + 1), 250);
+      }
+    },
+
+    renderGoogleButton() {
+      if (!state.gsiInitialized || !el.googleSigninBtn || state.user) return;
+      if (el.googleSigninBtn.childElementCount > 0) return;
+      try {
+        window.google.accounts.id.renderButton(el.googleSigninBtn, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          shape: 'pill',
+          text: 'signin_with',
+          locale: 'tr',
+          width: 260,
+        });
+      } catch (err) {
+        console.warn('Google button render failed:', err);
+      }
+    },
+
+    async handleGoogleCredential(response) {
+      if (!response || !response.credential) return;
+      state.syncState = 'syncing';
+      updateAuthUI();
+
+      try {
+        const guestMask = Storage.encodeBitmask(state.learned);
+        const res = await fetch('/api/auth/google', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            credential: response.credential,
+            guestMask: state.learned.size > 0 ? guestMask : '',
+            guestChapter: state.chapter,
+            guestShuffle: state.shuffle,
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        this.applyCloudSession(data.user, data.progress);
+        if (!el.modal.classList.contains('hidden')) {
+          renderChaptersList();
+        }
+        const firstName = (data.user.name || '').split(' ')[0] || 'Hoş geldin';
+        showToast(data.mergedFromGuest ? `☁️ ${firstName}, ilerlemen bulutla birleştirildi!` : `☁️ Hoş geldin, ${firstName}!`);
+      } catch (err) {
+        console.error('Google sign-in failed:', err);
+        state.syncState = 'error';
+        updateAuthUI();
+        showToast('Giriş yapılamadı, lütfen tekrar dene');
+      }
+    },
+
+    scheduleSave() {
+      if (!state.user) return;
+      state.syncState = 'syncing';
+      updateAuthUI();
+      clearTimeout(this.saveTimer);
+      this.saveTimer = setTimeout(() => this.flushSave(), 280);
+    },
+
+    async flushSave() {
+      if (!state.user) return;
+      try {
+        const res = await fetch('/api/progress', {
+          method: 'PUT',
+          credentials: 'same-origin',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            learnedMask: Storage.encodeBitmask(state.learned),
+            chapter: state.chapter,
+            shuffle: state.shuffle,
+          }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        state.syncState = 'synced';
+      } catch {
+        state.syncState = 'error';
+      }
+      updateAuthUI();
+    },
+
+    async deleteProgress() {
+      if (!state.user) return;
+      clearTimeout(this.saveTimer);
+      state.syncState = 'syncing';
+      updateAuthUI();
+      try {
+        const res = await fetch('/api/progress', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        state.syncState = 'synced';
+      } catch {
+        state.syncState = 'error';
+      }
+      updateAuthUI();
+    },
+
+    async logout() {
+      clearTimeout(this.saveTimer);
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+        });
+      } catch {}
+      if (window.google?.accounts?.id?.disableAutoSelect) {
+        try { window.google.accounts.id.disableAutoSelect(); } catch {}
+      }
+      state.user = null;
+      state.syncState = 'idle';
+      // Clear local cookie on logout so shared devices stay private
+      state.learned.clear();
+      state.repeatIds.clear();
+      Storage.clearLearned();
+      el.googleSigninBtn.innerHTML = '';
+      buildQueue();
+      renderDeck();
+      if (!el.modal.classList.contains('hidden')) {
+        renderChaptersList();
+      }
+      this.waitForGsiAndRender();
+      showToast('Çıkış yapıldı');
+    }
+  };
 
   /* ==================== EVENT WIRING ==================== */
   el.btnNotYet.addEventListener('click', () => commitSwipe('left'));
@@ -737,6 +1024,8 @@
   el.btnBrand.addEventListener('click', openModal);
   el.btnChapters.addEventListener('click', openModal);
   el.btnStats.addEventListener('click', openModal);
+  el.btnAccount.addEventListener('click', openModal);
+  el.btnLogout.addEventListener('click', () => CloudSync.logout());
   el.btnCloseModal.addEventListener('click', closeModal);
   el.modal.addEventListener('click', (e) => {
     if (e.target === el.modal) closeModal();
@@ -789,4 +1078,5 @@
   /* ==================== BOOT ==================== */
   buildQueue();
   renderDeck();
+  CloudSync.init();
 })();

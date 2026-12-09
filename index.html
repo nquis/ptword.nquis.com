@@ -45,6 +45,15 @@
           <button type="button" class="pill-btn pill-stat" id="btn-stats" aria-label="İlerleme durumu">
             <span id="stat-counter">0 / 240</span>
           </button>
+
+          <button type="button" class="avatar-btn" id="btn-account" aria-label="Hesap ve bulut senkronizasyonu" title="Google ile giriş / hesap">
+            <svg class="avatar-guest-ico" id="avatar-guest-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <img class="avatar-img hidden" id="header-avatar-img" alt="Profil fotoğrafı" referrerpolicy="no-referrer">
+            <span class="sync-dot hidden" id="header-sync-dot" aria-hidden="true"></span>
+          </button>
         </div>
       </div>
 
@@ -114,6 +123,35 @@
       </div>
 
       <div class="modal-body">
+        <!-- Account & Google Sign-In Card -->
+        <div class="account-card" id="account-card">
+          <!-- Logged Out State -->
+          <div class="auth-view" id="auth-logged-out">
+            <div class="auth-copy">
+              <div class="auth-title">İlerlemeni Bulutta Sakla</div>
+              <div class="auth-desc">Google hesabınla giriş yap; telefon ve bilgisayarda kaldığın yerden devam et.</div>
+            </div>
+            <div class="google-btn-slot" id="google-signin-btn"></div>
+            <div class="auth-unconfigured hidden" id="auth-unconfigured">
+              Bulut girişi henüz aktif değil — ilerlemen şimdilik Cookie'de saklanıyor.
+            </div>
+          </div>
+
+          <!-- Logged In State -->
+          <div class="auth-view hidden" id="auth-logged-in">
+            <div class="user-row">
+              <img class="user-avatar" id="modal-avatar-img" alt="" referrerpolicy="no-referrer">
+              <div class="user-avatar-fallback hidden" id="modal-avatar-fallback" aria-hidden="true"></div>
+              <div class="user-info">
+                <div class="user-name" id="modal-user-name">Kullanıcı</div>
+                <div class="user-email" id="modal-user-email"></div>
+              </div>
+              <button type="button" class="logout-btn" id="btn-logout">Çıkış</button>
+            </div>
+            <div class="sync-status-line" id="sync-status-line">☁️ Bulut veritabanı ile senkronize</div>
+          </div>
+        </div>
+
         <!-- Summary Card -->
         <div class="stats-card">
           <div class="stats-top">
@@ -163,6 +201,7 @@
   <!-- Toast feedback -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="js/verbs-data.js"></script>
   <script src="js/app.js"></script>
 </body>
