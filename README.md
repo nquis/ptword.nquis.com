@@ -2,7 +2,7 @@
 
 PDF'teki **Azulejo çinili pasaport parşömeni** tasarım dilinin mobil odaklı, dikey kart formatına uyarlanmış ekran tasarımı aşağıdadır. Onayınızın ardından projeyi `D:\OffLine_Projects\ptword.nquis.com` klasöründe inşa edeceğim.
 
-![Passaporte dos Verbos Mobil Ekran Tasarımı](\assets\img\ptword_screen_design_mockup.png)
+![Passaporte dos Verbos Mobil Ekran Tasarımı](/assets/img/ptword_screen_design_mockup.png)
 
 ---
 
