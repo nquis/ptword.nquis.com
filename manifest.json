@@ -1,0 +1,17 @@
+{
+  "name": "Passaporte dos Verbos — Portekizce Fiil Kartları",
+  "short_name": "Passaporte PT",
+  "description": "Passaporte para Português A1/A2 kitabındaki 240 temel Portekizce fiili görsel kartlarla, sesli telaffuzla ve kaydırma hareketleriyle öğrenin.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3EBDC",
+  "theme_color": "#1B3A5C",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

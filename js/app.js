@@ -1,0 +1,792 @@
+(function () {
+  'use strict';
+
+  const DATA = window.PASSAPORTE_DATA;
+  if (!DATA || !Array.isArray(DATA.verbs)) {
+    console.error('Passaporte verb data failed to load.');
+    return;
+  }
+
+  const TOTAL_VERBS = DATA.verbs.length; // 240
+  const VERB_BY_ID = new Map(DATA.verbs.map((v) => [v.id, v]));
+  const COOKIE_LEARNED = 'ptword_learned';
+  const COOKIE_PREFS = 'ptword_prefs';
+  const COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 1 year
+
+  /* ==================== COOKIE STORAGE (COMPACT 240-BIT BITMASK) ==================== */
+  const Storage = {
+    cookiesEnabled: true,
+
+    _getCookie(name) {
+      const prefix = name + '=';
+      const parts = document.cookie ? document.cookie.split('; ') : [];
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].indexOf(prefix) === 0) {
+          return decodeURIComponent(parts[i].slice(prefix.length));
+        }
+      }
+      return null;
+    },
+
+    _setCookie(name, value, maxAge = COOKIE_MAX_AGE) {
+      document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+    },
+
+    checkCookies() {
+      try {
+        this._setCookie('ptword_probe', '1', 60);
+        const ok = this._getCookie('ptword_probe') === '1';
+        if (ok) this._setCookie('ptword_probe', '', 0);
+        this.cookiesEnabled = ok;
+      } catch {
+        this.cookiesEnabled = false;
+      }
+      return this.cookiesEnabled;
+    },
+
+    encodeBitmask(learnedSet) {
+      const byteLen = Math.ceil(TOTAL_VERBS / 8); // 30 bytes -> 40 Base64 chars
+      const bytes = new Uint8Array(byteLen);
+      learnedSet.forEach((id) => {
+        if (id >= 0 && id < TOTAL_VERBS) {
+          bytes[id >> 3] |= 1 << (id & 7);
+        }
+      });
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    },
+
+    decodeBitmask(str) {
+      const set = new Set();
+      if (!str) return set;
+      try {
+        let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const bin = atob(b64);
+        for (let i = 0; i < bin.length; i++) {
+          const byte = bin.charCodeAt(i);
+          if (!byte) continue;
+          for (let b = 0; b < 8; b++) {
+            if (byte & (1 << b)) {
+              const id = (i << 3) + b;
+              if (id < TOTAL_VERBS) set.add(id);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Could not decode learned bitmask:', e);
+      }
+      return set;
+    },
+
+    loadLearned() {
+      let raw = this._getCookie(COOKIE_LEARNED);
+      if (raw === null && !this.cookiesEnabled) {
+        try { raw = localStorage.getItem(COOKIE_LEARNED); } catch {}
+      }
+      return this.decodeBitmask(raw);
+    },
+
+    saveLearned(learnedSet) {
+      const encoded = this.encodeBitmask(learnedSet);
+      this._setCookie(COOKIE_LEARNED, encoded);
+      if (!this.cookiesEnabled) {
+        try { localStorage.setItem(COOKIE_LEARNED, encoded); } catch {}
+      }
+    },
+
+    clearLearned() {
+      this._setCookie(COOKIE_LEARNED, '', 0);
+      try { localStorage.removeItem(COOKIE_LEARNED); } catch {}
+    },
+
+    loadPrefs() {
+      let raw = this._getCookie(COOKIE_PREFS);
+      if (raw === null && !this.cookiesEnabled) {
+        try { raw = localStorage.getItem(COOKIE_PREFS); } catch {}
+      }
+      try {
+        const parsed = raw ? JSON.parse(raw) : {};
+        return {
+          chapter: Number.isInteger(parsed.chapter) ? parsed.chapter : 0,
+          shuffle: Boolean(parsed.shuffle)
+        };
+      } catch {
+        return { chapter: 0, shuffle: false };
+      }
+    },
+
+    savePrefs(prefs) {
+      const val = JSON.stringify(prefs);
+      this._setCookie(COOKIE_PREFS, val);
+      if (!this.cookiesEnabled) {
+        try { localStorage.setItem(COOKIE_PREFS, val); } catch {}
+      }
+    }
+  };
+
+  /* ==================== EUROPEAN PORTUGUESE AUDIO PLAYER ==================== */
+  const AudioPlayer = {
+    audio: null,
+    activeBtn: null,
+
+    stop() {
+      if (this.audio) {
+        this.audio.pause();
+        this.audio.currentTime = 0;
+      }
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch {}
+      }
+      if (this.activeBtn) {
+        this.activeBtn.classList.remove('is-playing');
+        this.activeBtn = null;
+      }
+    },
+
+    play(verb, btnEl) {
+      this.stop();
+      if (btnEl) {
+        this.activeBtn = btnEl;
+        btnEl.classList.add('is-playing');
+      }
+
+      const finish = () => {
+        if (this.activeBtn === btnEl && btnEl) {
+          btnEl.classList.remove('is-playing');
+          this.activeBtn = null;
+        }
+      };
+
+      const speakFallback = () => {
+        if (!('speechSynthesis' in window)) {
+          finish();
+          return;
+        }
+        try {
+          const utter = new SpeechSynthesisUtterance(verb.pt);
+          utter.lang = 'pt-PT';
+          utter.rate = 0.9;
+          const voices = window.speechSynthesis.getVoices() || [];
+          const ptPT = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('pt-pt'));
+          const ptAny = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('pt'));
+          if (ptPT) utter.voice = ptPT;
+          else if (ptAny) utter.voice = ptAny;
+          utter.onend = finish;
+          utter.onerror = finish;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          finish();
+        }
+      };
+
+      try {
+        const audio = new Audio(verb.audio);
+        this.audio = audio;
+        audio.onended = finish;
+        audio.onerror = speakFallback;
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(speakFallback);
+        }
+      } catch {
+        speakFallback();
+      }
+    }
+  };
+
+  /* ==================== APP STATE ==================== */
+  Storage.checkCookies();
+  const prefs = Storage.loadPrefs();
+
+  const state = {
+    learned: Storage.loadLearned(), // Set of verb IDs (0..239)
+    chapter: prefs.chapter,         // 0 = all chapters, 1..12 = specific chapter
+    shuffle: prefs.shuffle,         // false = default book order (1->240), true = shuffled
+    queue: [],                      // Ordered array of verb IDs currently in study deck
+    repeatIds: new Set(),           // Verbs user clicked "Daha değil!" on in this session
+    animating: false,
+    lastAction: null,               // { type: 'learned'|'repeat', verbId, prevQueue }
+    undoTimer: null
+  };
+
+  /* ==================== DOM REFS ==================== */
+  const el = {
+    stack: document.getElementById('card-stack'),
+    completeCard: document.getElementById('complete-card'),
+    completeTitle: document.getElementById('complete-title'),
+    completeDesc: document.getElementById('complete-desc'),
+    btnCompleteChapters: document.getElementById('btn-complete-chapters'),
+    btnCompleteReset: document.getElementById('btn-complete-reset'),
+
+    brandSub: document.getElementById('brand-sub'),
+    btnBrand: document.getElementById('btn-brand'),
+    btnShuffle: document.getElementById('btn-shuffle'),
+    shuffleLabel: document.getElementById('shuffle-label'),
+    btnChapters: document.getElementById('btn-chapters'),
+    chaptersBtnLabel: document.getElementById('chapters-btn-label'),
+    btnStats: document.getElementById('btn-stats'),
+    statCounter: document.getElementById('stat-counter'),
+    progressFill: document.getElementById('progress-fill'),
+    progressRole: document.getElementById('progress-bar-role'),
+
+    controlsArea: document.getElementById('controls-area'),
+    btnNotYet: document.getElementById('btn-not-yet'),
+    btnLearned: document.getElementById('btn-learned'),
+    hintText: document.getElementById('hint-text'),
+    btnUndo: document.getElementById('btn-undo'),
+
+    modal: document.getElementById('chapters-modal'),
+    btnCloseModal: document.getElementById('btn-close-modal'),
+    modalStatBig: document.getElementById('modal-stat-big'),
+    modalStatPct: document.getElementById('modal-stat-pct'),
+    modalStatFill: document.getElementById('modal-stat-fill'),
+    modalRemaining: document.getElementById('modal-remaining'),
+    modalRepeat: document.getElementById('modal-repeat'),
+    storageBadge: document.getElementById('storage-badge'),
+    segDefault: document.getElementById('seg-default'),
+    segShuffle: document.getElementById('seg-shuffle'),
+    chaptersList: document.getElementById('chapters-list'),
+
+    btnResetAsk: document.getElementById('btn-reset-ask'),
+    resetConfirm: document.getElementById('reset-confirm'),
+    btnResetCancel: document.getElementById('btn-reset-cancel'),
+    btnResetYes: document.getElementById('btn-reset-yes'),
+    toast: document.getElementById('toast')
+  };
+
+  /* ==================== HELPERS ==================== */
+  function shuffleArray(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function getScopeVerbs() {
+    if (state.chapter === 0) return DATA.verbs;
+    return DATA.verbs.filter((v) => v.ch === state.chapter);
+  }
+
+  function buildQueue() {
+    const unlearned = getScopeVerbs()
+      .filter((v) => !state.learned.has(v.id))
+      .map((v) => v.id);
+    state.queue = state.shuffle ? shuffleArray(unlearned) : unlearned;
+  }
+
+  let toastTimeout = null;
+  function showToast(msg) {
+    clearTimeout(toastTimeout);
+    el.toast.textContent = msg;
+    el.toast.classList.remove('hidden');
+    toastTimeout = setTimeout(() => el.toast.classList.add('hidden'), 2200);
+  }
+
+  const preloadedImgs = new Set();
+  function preloadUpcoming() {
+    const upcoming = state.queue.slice(0, 5);
+    upcoming.forEach((id) => {
+      const v = VERB_BY_ID.get(id);
+      if (v && !preloadedImgs.has(v.img)) {
+        preloadedImgs.add(v.img);
+        const im = new Image();
+        im.src = v.img;
+      }
+    });
+  }
+
+  function escapeHtml(str) {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  /* ==================== RENDERING ==================== */
+  function updateHeaderAndStats() {
+    const scopeVerbs = getScopeVerbs();
+    const scopeTotal = scopeVerbs.length;
+    const scopeLearned = scopeVerbs.filter((v) => state.learned.has(v.id)).length;
+    const pct = scopeTotal > 0 ? Math.round((scopeLearned / scopeTotal) * 100) : 100;
+
+    el.statCounter.textContent = `${scopeLearned} / ${scopeTotal}`;
+    el.progressFill.style.width = `${pct}%`;
+    el.progressRole.setAttribute('aria-valuemax', String(scopeTotal));
+    el.progressRole.setAttribute('aria-valuenow', String(scopeLearned));
+
+    if (state.chapter === 0) {
+      el.brandSub.textContent = `${TOTAL_VERBS} Fiil • A1/A2`;
+      el.chaptersBtnLabel.textContent = 'Bölümler';
+    } else {
+      const chObj = DATA.chapters.find((c) => c.id === state.chapter);
+      el.brandSub.textContent = chObj ? `Bölüm ${chObj.id}: ${chObj.titleTr}` : `Bölüm ${state.chapter}`;
+      el.chaptersBtnLabel.textContent = `Bölüm ${state.chapter}`;
+    }
+
+    el.btnShuffle.classList.toggle('is-active', state.shuffle);
+    el.btnShuffle.setAttribute('aria-pressed', String(state.shuffle));
+    el.shuffleLabel.textContent = state.shuffle ? 'Karışık' : 'Karıştır';
+
+    el.segDefault.classList.toggle('active', !state.shuffle);
+    el.segShuffle.classList.toggle('active', state.shuffle);
+
+    // Update modal stats (always show global progress in summary card)
+    const totalLearned = state.learned.size;
+    const totalPct = Math.round((totalLearned / TOTAL_VERBS) * 100);
+    el.modalStatBig.textContent = `${totalLearned} / ${TOTAL_VERBS}`;
+    el.modalStatPct.textContent = `Fiil öğrenildi • %${totalPct} tamamlandı`;
+    el.modalStatFill.style.width = `${totalPct}%`;
+    el.modalRemaining.textContent = `Kalan: ${TOTAL_VERBS - totalLearned} fiil`;
+    el.modalRepeat.textContent = `Tekrar kuyruğu: ${state.repeatIds.size}`;
+    el.storageBadge.textContent = Storage.cookiesEnabled ? '🍪 Cookie Kayıtlı' : '💾 Yerel Kayıt';
+  }
+
+  function createCardElement(verb, layerClass) {
+    const ptCls = verb.pt.length >= 12 ? 'pt-sm' : verb.pt.length >= 9 ? 'pt-md' : '';
+    const trCls = verb.tr.length >= 22 ? 'tr-sm' : '';
+    const enCls = verb.en.length >= 22 ? 'en-sm' : '';
+
+    const card = document.createElement('article');
+    card.className = `verb-card ${layerClass}`;
+    card.dataset.verbId = String(verb.id);
+    card.innerHTML = `
+      <div class="swipe-stamp stamp-yes" aria-hidden="true">ÖĞRENDİM ✓</div>
+      <div class="swipe-stamp stamp-no" aria-hidden="true">DAHA DEĞİL!</div>
+      <div class="card-ch-tag">Chapter ${verb.ch} • ${escapeHtml(verb.chTitle)}</div>
+      <div class="verb-pt ${ptCls}">${escapeHtml(verb.pt)}</div>
+      <div class="verb-tr ${trCls}">${escapeHtml(verb.tr)}</div>
+      <div class="verb-en ${enCls}">${escapeHtml(verb.en)}</div>
+      <div class="card-art">
+        <img src="${verb.img}" alt="${escapeHtml(verb.pt)} — ${escapeHtml(verb.tr)}" draggable="false">
+      </div>
+      <button type="button" class="audio-btn" aria-label="${escapeHtml(verb.pt)} telaffuzunu dinle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+        </svg>
+        <span>Dinle (PT)</span>
+      </button>
+    `;
+
+    const audioBtn = card.querySelector('.audio-btn');
+    audioBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    audioBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      AudioPlayer.play(verb, audioBtn);
+    });
+
+    if (layerClass === 'is-active') {
+      attachSwipeGestures(card, verb);
+    }
+    return card;
+  }
+
+  function renderDeck() {
+    updateHeaderAndStats();
+    preloadUpcoming();
+    el.stack.innerHTML = '';
+
+    if (state.queue.length === 0) {
+      el.stack.classList.add('hidden');
+      el.completeCard.classList.remove('hidden');
+      el.btnNotYet.disabled = true;
+      el.btnLearned.disabled = true;
+
+      if (state.chapter === 0) {
+        el.completeTitle.textContent = 'Pasaport Tamamlandı!';
+        el.completeDesc.textContent = `Tebrikler! Kitaptaki ${TOTAL_VERBS} Portekizce fiilin tamamını öğrendiniz.`;
+        el.btnCompleteChapters.textContent = 'Bölümleri İncele';
+        el.btnCompleteReset.textContent = 'Tüm İlerlemeyi Sıfırla';
+      } else {
+        const chObj = DATA.chapters.find((c) => c.id === state.chapter);
+        el.completeTitle.textContent = 'Bölüm Vizesi Onaylandı!';
+        el.completeDesc.textContent = `"${chObj ? chObj.titleTr : 'Bu bölüm'}" içindeki tüm fiilleri tamamladınız.`;
+        el.btnCompleteChapters.textContent = 'Başka Bölüm Seç';
+        el.btnCompleteReset.textContent = 'Bu Bölümü Tekrar Çalış';
+      }
+      return;
+    }
+
+    el.stack.classList.remove('hidden');
+    el.completeCard.classList.add('hidden');
+    el.btnNotYet.disabled = false;
+    el.btnLearned.disabled = false;
+
+    const visibleIds = state.queue.slice(0, 3);
+    const layers = ['is-active', 'is-next', 'is-third'];
+    // Append from back to front for crisp DOM stacking
+    for (let i = visibleIds.length - 1; i >= 0; i--) {
+      const verb = VERB_BY_ID.get(visibleIds[i]);
+      if (verb) {
+        el.stack.appendChild(createCardElement(verb, layers[i]));
+      }
+    }
+  }
+
+  /* ==================== SWIPE & BUTTON ACTIONS ==================== */
+  function showUndoButton() {
+    clearTimeout(state.undoTimer);
+    el.hintText.classList.add('hidden');
+    el.btnUndo.classList.remove('hidden');
+    state.undoTimer = setTimeout(() => {
+      el.btnUndo.classList.add('hidden');
+      el.hintText.classList.remove('hidden');
+    }, 5500);
+  }
+
+  function hideUndoButton() {
+    clearTimeout(state.undoTimer);
+    el.btnUndo.classList.add('hidden');
+    el.hintText.classList.remove('hidden');
+  }
+
+  function commitSwipe(direction) {
+    if (state.animating || state.queue.length === 0) return;
+    const activeCard = el.stack.querySelector('.verb-card.is-active');
+    if (!activeCard) return;
+
+    state.animating = true;
+    AudioPlayer.stop();
+
+    const verbId = state.queue[0];
+    const prevQueue = state.queue.slice();
+    const stampYes = activeCard.querySelector('.stamp-yes');
+    const stampNo = activeCard.querySelector('.stamp-no');
+
+    // Show full stamp immediately on button clicks too
+    if (direction === 'right') {
+      if (stampYes) stampYes.style.opacity = '1';
+      if (stampNo) stampNo.style.opacity = '0';
+      activeCard.classList.remove('is-dragging');
+      activeCard.classList.add('fly-right');
+
+      state.learned.add(verbId);
+      state.repeatIds.delete(verbId);
+      Storage.saveLearned(state.learned);
+      state.queue.shift();
+      state.lastAction = { type: 'learned', verbId, prevQueue };
+    } else {
+      if (stampNo) stampNo.style.opacity = '1';
+      if (stampYes) stampYes.style.opacity = '0';
+      activeCard.classList.remove('is-dragging');
+      activeCard.classList.add('fly-left');
+
+      state.queue.shift();
+      state.repeatIds.add(verbId);
+      // Re-insert later in the deck (5-8 cards later, or at end if deck is shorter)
+      if (state.queue.length === 0) {
+        state.queue.push(verbId);
+      } else {
+        const offset = Math.min(state.queue.length, 5 + Math.floor(Math.random() * 4));
+        state.queue.splice(offset, 0, verbId);
+      }
+      state.lastAction = { type: 'repeat', verbId, prevQueue };
+    }
+
+    // Gently promote the card behind during the fly-out
+    const nextCard = el.stack.querySelector('.verb-card.is-next');
+    if (nextCard) {
+      nextCard.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      nextCard.style.opacity = '1';
+    }
+
+    showUndoButton();
+
+    setTimeout(() => {
+      state.animating = false;
+      renderDeck();
+    }, 310);
+  }
+
+  function undoLastAction() {
+    if (!state.lastAction || state.animating) return;
+    const { type, verbId, prevQueue } = state.lastAction;
+    if (type === 'learned') {
+      state.learned.delete(verbId);
+      Storage.saveLearned(state.learned);
+    } else {
+      state.repeatIds.delete(verbId);
+    }
+    state.queue = prevQueue;
+    state.lastAction = null;
+    hideUndoButton();
+    renderDeck();
+    showToast('Son işlem geri alındı');
+  }
+
+  /* ==================== POINTER DRAG PHYSICS ==================== */
+  function attachSwipeGestures(card) {
+    let dragging = false;
+    let pointerId = null;
+    let startX = 0;
+    let startY = 0;
+    let dx = 0;
+    let dy = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let velocityX = 0;
+
+    const stampYes = card.querySelector('.stamp-yes');
+    const stampNo = card.querySelector('.stamp-no');
+
+    card.addEventListener('pointerdown', (e) => {
+      if (state.animating) return;
+      if (e.target.closest('.audio-btn')) return;
+      if (e.button !== undefined && e.button !== 0) return;
+
+      dragging = true;
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      lastX = startX;
+      lastTime = performance.now();
+      dx = 0;
+      dy = 0;
+      velocityX = 0;
+
+      card.classList.add('is-dragging');
+      try { card.setPointerCapture(pointerId); } catch {}
+    });
+
+    card.addEventListener('pointermove', (e) => {
+      if (!dragging || e.pointerId !== pointerId) return;
+      const now = performance.now();
+      const dt = Math.max(1, now - lastTime);
+      dx = e.clientX - startX;
+      dy = e.clientY - startY;
+      velocityX = (e.clientX - lastX) / dt;
+      lastX = e.clientX;
+      lastTime = now;
+
+      const rot = dx * 0.055;
+      card.style.transform = `translate3d(${dx}px, ${dy * 0.22}px, 0) rotate(${rot}deg)`;
+
+      const progress = Math.min(1, Math.abs(dx) / 96);
+      if (dx > 0) {
+        if (stampYes) stampYes.style.opacity = String(progress);
+        if (stampNo) stampNo.style.opacity = '0';
+      } else {
+        if (stampNo) stampNo.style.opacity = String(progress);
+        if (stampYes) stampYes.style.opacity = '0';
+      }
+
+      const nextCard = el.stack.querySelector('.verb-card.is-next');
+      if (nextCard) {
+        const scale = 0.955 + 0.045 * progress;
+        const yOff = 12 * (1 - progress);
+        nextCard.style.transition = 'none';
+        nextCard.style.transform = `translate3d(0, ${yOff}px, 0) scale(${scale})`;
+      }
+    });
+
+    function endDrag(e) {
+      if (!dragging || (pointerId !== null && e.pointerId !== pointerId)) return;
+      dragging = false;
+      try { card.releasePointerCapture(pointerId); } catch {}
+      pointerId = null;
+
+      const passedRight = dx > 92 || (velocityX > 0.5 && dx > 34);
+      const passedLeft = dx < -92 || (velocityX < -0.5 && dx < -34);
+
+      if (passedRight) {
+        commitSwipe('right');
+      } else if (passedLeft) {
+        commitSwipe('left');
+      } else {
+        // Spring snap back
+        card.classList.remove('is-dragging');
+        card.style.transform = '';
+        if (stampYes) stampYes.style.opacity = '0';
+        if (stampNo) stampNo.style.opacity = '0';
+
+        const nextCard = el.stack.querySelector('.verb-card.is-next');
+        if (nextCard) {
+          nextCard.style.transition = '';
+          nextCard.style.transform = '';
+        }
+      }
+    }
+
+    card.addEventListener('pointerup', endDrag);
+    card.addEventListener('pointercancel', endDrag);
+  }
+
+  /* ==================== CHAPTERS & PROGRESS MODAL ==================== */
+  function renderChaptersList() {
+    const totalLearned = state.learned.size;
+    let html = `
+      <button type="button" class="ch-row ${state.chapter === 0 ? 'active' : ''} ${totalLearned === TOTAL_VERBS ? 'is-done' : ''}" data-ch="0">
+        <span class="ch-badge">★</span>
+        <span class="ch-meta">
+          <div class="ch-name">Tüm Fiiller (${state.shuffle ? 'Karışık' : '1 → 240 Sıralı'})</div>
+          <div class="ch-sub2">Kitaptaki ${TOTAL_VERBS} fiilin tamamı</div>
+        </span>
+        <span class="ch-cnt">${totalLearned}/${TOTAL_VERBS}</span>
+      </button>
+    `;
+
+    DATA.chapters.forEach((ch) => {
+      const chVerbs = DATA.verbs.filter((v) => v.ch === ch.id);
+      const chLearned = chVerbs.filter((v) => state.learned.has(v.id)).length;
+      const done = chLearned === chVerbs.length;
+      html += `
+        <button type="button" class="ch-row ${state.chapter === ch.id ? 'active' : ''} ${done ? 'is-done' : ''}" data-ch="${ch.id}">
+          <span class="ch-badge">${done ? '✓' : String(ch.id).padStart(2, '0')}</span>
+          <span class="ch-meta">
+            <div class="ch-name">${escapeHtml(ch.titleTr)}</div>
+            <div class="ch-sub2">${escapeHtml(ch.title)} • ${escapeHtml(ch.sample)}</div>
+          </span>
+          <span class="ch-cnt">${chLearned}/${chVerbs.length}</span>
+        </button>
+      `;
+    });
+
+    el.chaptersList.innerHTML = html;
+    el.chaptersList.querySelectorAll('.ch-row').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const chId = parseInt(btn.dataset.ch, 10);
+        selectChapter(chId);
+        closeModal();
+      });
+    });
+  }
+
+  function openModal() {
+    updateHeaderAndStats();
+    renderChaptersList();
+    el.btnResetAsk.classList.remove('hidden');
+    el.resetConfirm.classList.add('hidden');
+    el.modal.classList.remove('hidden');
+  }
+
+  function closeModal() {
+    el.modal.classList.add('hidden');
+  }
+
+  function selectChapter(chId) {
+    state.chapter = chId;
+    state.lastAction = null;
+    hideUndoButton();
+    Storage.savePrefs({ chapter: state.chapter, shuffle: state.shuffle });
+    buildQueue();
+    renderDeck();
+  }
+
+  function setShuffle(enabled, announce = true) {
+    state.shuffle = enabled;
+    state.lastAction = null;
+    hideUndoButton();
+    Storage.savePrefs({ chapter: state.chapter, shuffle: state.shuffle });
+    buildQueue();
+    renderDeck();
+    if (!el.modal.classList.contains('hidden')) {
+      renderChaptersList();
+    }
+    if (announce) {
+      showToast(enabled ? '🔀 Kartlar karıştırıldı' : '📋 Varsayılan bölüm sırasına dönüldü');
+    }
+  }
+
+  function resetCurrentScope() {
+    if (state.chapter === 0) {
+      state.learned.clear();
+      state.repeatIds.clear();
+      Storage.clearLearned();
+      showToast('Tüm ilerleme sıfırlandı');
+    } else {
+      getScopeVerbs().forEach((v) => {
+        state.learned.delete(v.id);
+        state.repeatIds.delete(v.id);
+      });
+      Storage.saveLearned(state.learned);
+      showToast(`Bölüm ${state.chapter} sıfırlandı`);
+    }
+    state.lastAction = null;
+    hideUndoButton();
+    buildQueue();
+    renderDeck();
+  }
+
+  function resetAllProgress() {
+    state.learned.clear();
+    state.repeatIds.clear();
+    Storage.clearLearned();
+    state.lastAction = null;
+    hideUndoButton();
+    buildQueue();
+    renderDeck();
+    closeModal();
+    showToast('Cookie temizlendi, tüm fiiller sıfırlandı');
+  }
+
+  /* ==================== EVENT WIRING ==================== */
+  el.btnNotYet.addEventListener('click', () => commitSwipe('left'));
+  el.btnLearned.addEventListener('click', () => commitSwipe('right'));
+  el.btnUndo.addEventListener('click', undoLastAction);
+
+  el.btnShuffle.addEventListener('click', () => setShuffle(!state.shuffle));
+  el.segDefault.addEventListener('click', () => setShuffle(false));
+  el.segShuffle.addEventListener('click', () => setShuffle(true));
+
+  el.btnBrand.addEventListener('click', openModal);
+  el.btnChapters.addEventListener('click', openModal);
+  el.btnStats.addEventListener('click', openModal);
+  el.btnCloseModal.addEventListener('click', closeModal);
+  el.modal.addEventListener('click', (e) => {
+    if (e.target === el.modal) closeModal();
+  });
+
+  el.btnCompleteChapters.addEventListener('click', openModal);
+  el.btnCompleteReset.addEventListener('click', resetCurrentScope);
+
+  el.btnResetAsk.addEventListener('click', () => {
+    el.btnResetAsk.classList.add('hidden');
+    el.resetConfirm.classList.remove('hidden');
+  });
+  el.btnResetCancel.addEventListener('click', () => {
+    el.resetConfirm.classList.add('hidden');
+    el.btnResetAsk.classList.remove('hidden');
+  });
+  el.btnResetYes.addEventListener('click', resetAllProgress);
+
+  // Desktop keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    if (!el.modal.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeModal();
+      return;
+    }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      commitSwipe('left');
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      commitSwipe('right');
+    } else if (e.key === ' ' || e.key.toLowerCase() === 's') {
+      if (e.target && e.target.tagName === 'BUTTON') return;
+      e.preventDefault();
+      const activeCard = el.stack.querySelector('.verb-card.is-active');
+      if (activeCard && state.queue.length > 0) {
+        const verb = VERB_BY_ID.get(state.queue[0]);
+        const btn = activeCard.querySelector('.audio-btn');
+        if (verb) AudioPlayer.play(verb, btn);
+      }
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      undoLastAction();
+    }
+  });
+
+  // Warm up browser voices list for speechSynthesis fallback
+  if ('speechSynthesis' in window && window.speechSynthesis.onvoiceschanged !== undefined) {
+    window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+  }
+
+  /* ==================== BOOT ==================== */
+  buildQueue();
+  renderDeck();
+})();

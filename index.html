@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1B3A5C">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="description" content="Passaporte para Português A1/A2 kitabındaki 240 temel Portekizce fiili görsel pasaport kartları, Türkçe/İngilizce karşılıkları ve Avrupa Portekizcesi telaffuzuyla öğrenin.">
+  <title>Passaporte dos Verbos — Portekizce Fiil Kartları (A1/A2)</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="header-row">
+        <button type="button" class="brand" id="btn-brand" aria-label="Bölümler ve ilerleme panelini aç">
+          <span class="brand-icon" aria-hidden="true">P</span>
+          <span class="brand-text">
+            <span class="brand-name">Passaporte</span>
+            <span class="brand-sub" id="brand-sub">240 Fiil • A1/A2</span>
+          </span>
+        </button>
+
+        <div class="header-actions">
+          <button type="button" class="pill-btn pill-shuffle" id="btn-shuffle" aria-pressed="false" title="Kart sırasını karıştır / varsayılan sıraya dön">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="16 3 21 3 21 8"></polyline>
+              <line x1="4" y1="20" x2="21" y2="3"></line>
+              <polyline points="21 16 21 21 16 21"></polyline>
+              <line x1="15" y1="15" x2="21" y2="21"></line>
+              <line x1="4" y1="4" x2="9" y2="9"></line>
+            </svg>
+            <span class="pill-label" id="shuffle-label">Karıştır</span>
+          </button>
+
+          <button type="button" class="pill-btn" id="btn-chapters" aria-haspopup="dialog" aria-controls="chapters-modal">
+            <span id="chapters-btn-label">Bölümler</span>
+            <span aria-hidden="true">▾</span>
+          </button>
+
+          <button type="button" class="pill-btn pill-stat" id="btn-stats" aria-label="İlerleme durumu">
+            <span id="stat-counter">0 / 240</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="progress-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="240" aria-valuenow="0" id="progress-bar-role">
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-fill" style="width: 0%;"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Flashcard Stage -->
+    <main class="deck-stage" id="deck-stage">
+      <div class="card-stack" id="card-stack" aria-live="polite"></div>
+
+      <!-- Completion State (shown when all verbs in active view are learned) -->
+      <div class="complete-card hidden" id="complete-card">
+        <div class="visa-seal" aria-hidden="true">
+          <span class="visa-seal-top">VISTO APROVADO</span>
+          <span class="visa-seal-check">✓</span>
+          <span class="visa-seal-bot">-AR • -ER • -IR</span>
+        </div>
+        <h2 class="complete-title" id="complete-title">Vizeniz Onaylandı!</h2>
+        <p class="complete-desc" id="complete-desc">Bu bölümdeki tüm fiilleri öğrendiniz.</p>
+        <div class="complete-actions">
+          <button type="button" class="complete-btn primary" id="btn-complete-chapters">Diğer Bölümlere Bak</button>
+          <button type="button" class="complete-btn secondary" id="btn-complete-reset">Bu Desteyi Tekrar Çalış</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Controls -->
+    <footer class="controls-area" id="controls-area">
+      <div class="controls-row">
+        <button type="button" class="action-btn btn-not-yet" id="btn-not-yet">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="1 4 1 10 7 10"></polyline>
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+          </svg>
+          <span>Daha değil!</span>
+        </button>
+
+        <button type="button" class="action-btn btn-learned" id="btn-learned">
+          <svg class="btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span>Öğrendim!</span>
+        </button>
+      </div>
+
+      <div class="hint-bar">
+        <span class="hint-text" id="hint-text">← Tekrar et &nbsp;•&nbsp; Kartı kaydır veya tıkla &nbsp;•&nbsp; Öğrendim →</span>
+        <button type="button" class="undo-pill hidden" id="btn-undo" aria-label="Son işlemi geri al">↶ Geri al</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Chapters & Progress Drawer Modal -->
+  <div class="modal-backdrop hidden" id="chapters-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-sheet">
+      <div class="modal-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="modal-title">Bölümler &amp; İlerleme</h2>
+          <p class="modal-sub">Pasaport Durumun ve Kart Sırası</p>
+        </div>
+        <button type="button" class="pill-btn" id="btn-close-modal" aria-label="Kapat">Kapat ✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Summary Card -->
+        <div class="stats-card">
+          <div class="stats-top">
+            <div>
+              <div class="stats-big" id="modal-stat-big">0 / 240</div>
+              <div class="stats-lbl" id="modal-stat-pct">Fiil öğrenildi • %0 tamamlandı</div>
+            </div>
+            <div class="cookie-pill" id="storage-badge">🍪 Cookie Kayıtlı</div>
+          </div>
+          <div class="stats-bar">
+            <div class="stats-fill" id="modal-stat-fill" style="width: 0%;"></div>
+          </div>
+          <div class="stats-row">
+            <span id="modal-remaining">Kalan: 240 fiil</span>
+            <span id="modal-repeat">Tekrar kuyruğu: 0</span>
+          </div>
+        </div>
+
+        <!-- Card Order Switcher -->
+        <div class="order-box">
+          <div class="order-title">Kart Sırası</div>
+          <div class="order-segmented" role="group" aria-label="Kart sırası seçimi">
+            <button type="button" class="seg-btn active" id="seg-default">Sıralı (1 → 240)</button>
+            <button type="button" class="seg-btn" id="seg-shuffle">🔀 Karıştır</button>
+          </div>
+        </div>
+
+        <!-- Chapter List -->
+        <div class="sec-title">12 Tematik Bölüm</div>
+        <div class="chapters-list" id="chapters-list"></div>
+
+        <!-- Reset Progress -->
+        <div class="reset-zone" id="reset-zone">
+          <button type="button" class="reset-btn" id="btn-reset-ask">↺ İlerlemeyi Sıfırla (Cookie'yi Temizle)</button>
+          <div class="reset-confirm hidden" id="reset-confirm">
+            <p class="reset-warn">Öğrenilen tüm fiiller sıfırlanacak ve baştan başlayacaksınız. Emin misiniz?</p>
+            <div class="reset-confirm-btns">
+              <button type="button" class="confirm-cancel" id="btn-reset-cancel">Vazgeç</button>
+              <button type="button" class="confirm-yes" id="btn-reset-yes">Evet, Sıfırla</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast feedback -->
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/verbs-data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
