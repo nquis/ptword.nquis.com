@@ -1,6 +1,6 @@
-# Local development variables for `npx wrangler pages dev . --d1=DB`
+# Local development secrets for `npx wrangler dev`
 # Copy to `.dev.vars` (never commit `.dev.vars` to Git!)
-# On Cloudflare Dashboard -> Pages -> Settings -> Environment Variables, set these exact names:
+# On Cloudflare Dashboard -> Workers & Pages -> ptword-nquis-com -> Settings -> Variables and Secrets:
 
 GOOGLE_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
-SESSION_SECRET=replace-with-at-least-32-random-characters-from-openssl-rand-hex-32
+SESSION_SECRET=replace-with-at-least-32-random-characters

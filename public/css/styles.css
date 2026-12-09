@@ -211,26 +211,38 @@ button:focus-visible {
 
 .avatar-btn {
   position: relative;
-  width: 32px;
   height: 32px;
-  border-radius: 50%;
-  background: rgba(255, 252, 245, 0.9);
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #FFFDF8;
   border: 1.5px solid rgba(27, 58, 92, 0.22);
   color: var(--navy);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: transform 0.14s ease, border-color 0.18s ease;
+  box-shadow: 0 2px 6px rgba(27, 58, 92, 0.08);
+  transition: transform 0.14s ease, border-color 0.18s ease, background-color 0.18s ease;
 }
-.avatar-btn:active { transform: scale(0.93); }
+.avatar-btn:active { transform: scale(0.94); }
 .avatar-btn.is-signed-in {
-  border-color: var(--teal);
+  width: 32px;
   padding: 0;
+  border-color: var(--teal);
 }
-.avatar-guest-ico {
-  width: 16px;
-  height: 16px;
+.login-guest-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--navy);
+  white-space: nowrap;
+}
+.google-g-ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 .avatar-img {
   width: 100%;
@@ -257,27 +269,44 @@ button:focus-visible {
   background: var(--terracotta);
 }
 
-@media (max-width: 420px) {
+@media (max-width: 430px) {
+  .app-header {
+    padding: 10px 12px 6px 12px;
+  }
+  .brand {
+    gap: 6px;
+  }
+  .brand-icon {
+    width: 28px;
+    height: 28px;
+    font-size: 14.5px;
+    border-radius: 8px;
+  }
+  .brand-name {
+    font-size: 13.5px;
+  }
+  .brand-sub {
+    font-size: 10px;
+  }
   .pill-shuffle .pill-label {
     display: none;
   }
-  .pill-shuffle {
-    padding: 0 8px;
-  }
   .header-actions {
-    gap: 5px;
+    gap: 4px;
   }
-  .pill-btn {
-    padding: 0 8px;
-    font-size: 11.5px;
+  .pill-btn,
+  .avatar-btn {
+    height: 30px;
+    padding: 0 7px;
+    font-size: 11px;
   }
-  .brand-name {
-    font-size: 14.5px;
+  .avatar-btn.is-signed-in {
+    width: 30px;
+    padding: 0;
   }
-  .brand-icon {
-    width: 31px;
-    height: 31px;
-    font-size: 16px;
+  .login-guest-wrap {
+    gap: 4px;
+    font-size: 11px;
   }
 }
 
