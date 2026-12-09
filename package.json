@@ -1,0 +1,11 @@
+{
+  "name": "ptword-nquis-com",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx wrangler pages dev . --d1=DB --persist-to=.wrangler/state",
+    "db:migrate:local": "npx wrangler d1 execute ptword-db --local --file=./migrations/0001_init.sql",
+    "db:migrate:remote": "npx wrangler d1 execute ptword-db --remote --file=./migrations/0001_init.sql"
+  }
+}
