@@ -2,10 +2,23 @@
   'use strict';
 
   const DATA = window.PASSAPORTE_DATA;
+  const CONJ = window.PT_CONJUGATIONS || {};
+  const CONJ_TIMINGS = window.PT_CONJ_TIMINGS || {};
   if (!DATA || !Array.isArray(DATA.verbs)) {
     console.error('Passaporte verb data failed to load.');
     return;
   }
+
+  const PRONOUNS = ['eu', 'tu', 'ele / ela / você', 'nós', 'eles / elas / vocês'];
+  const SPOKEN_PRONOUNS = ['eu', 'tu', 'ele', 'nós', 'eles'];
+  const TENSES = [
+    { key: 'presente',   label: 'Presente',   desc: 'Şimdiki / Geniş Zaman (Presente do Indicativo)' },
+    { key: 'passado',    label: 'Passado',    desc: 'Görülen Geçmiş Zaman (Pretérito Perfeito Simples)' },
+    { key: 'imperfeito', label: 'Imperfeito', desc: 'Şimdiki Zamanın Hikâyesi (Pretérito Imperfeito)' },
+    { key: 'futuro',     label: 'Futuro',     desc: 'Yakın Gelecek Zaman (ir + mastar)' }
+  ];
+  const TENSE_BY_KEY = new Map(TENSES.map((t) => [t.key, t]));
+  const HAS_SPEECH = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   const TOTAL_VERBS = DATA.verbs.length; // 240
   const VERB_BY_ID = new Map(DATA.verbs.map((v) => [v.id, v]));
@@ -130,11 +143,66 @@
   const AudioPlayer = {
     audio: null,
     activeBtn: null,
+    audioCtx: null,
+    activeSource: null,
+    spriteCache: new Map(), // slug -> Promise<AudioBuffer>
+    playToken: 0,
+
+    _getAudioContext() {
+      if (!this.audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) this.audioCtx = new Ctx();
+      }
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      return this.audioCtx;
+    },
+
+    _loadSpriteBuffer(slug) {
+      if (this.spriteCache.has(slug)) return this.spriteCache.get(slug);
+      const ctx = this._getAudioContext();
+      if (!ctx) return Promise.reject(new Error('No AudioContext'));
+      const url = `assets/audio/conj/${slug}.mp3`;
+      const p = fetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((buf) => ctx.decodeAudioData(buf))
+        .catch((err) => {
+          this.spriteCache.delete(slug);
+          throw err;
+        });
+      // Cap cache at 24 decoded sprites to keep mobile RAM lean
+      if (this.spriteCache.size >= 24) {
+        const oldestKey = this.spriteCache.keys().next().value;
+        this.spriteCache.delete(oldestKey);
+      }
+      this.spriteCache.set(slug, p);
+      return p;
+    },
+
+    prefetchConjugation(slug) {
+      if (!slug || !CONJ_TIMINGS[slug]) return;
+      if (this.spriteCache.has(slug)) return;
+      // Only decode if AudioContext already exists; otherwise just warm browser HTTP cache
+      if (this.audioCtx) {
+        this._loadSpriteBuffer(slug).catch(() => {});
+      } else {
+        fetch(`assets/audio/conj/${slug}.mp3`).catch(() => {});
+      }
+    },
 
     stop() {
+      this.playToken++;
       if (this.audio) {
         this.audio.pause();
         this.audio.currentTime = 0;
+      }
+      if (this.activeSource) {
+        try { this.activeSource.onended = null; this.activeSource.stop(); } catch {}
+        this.activeSource = null;
       }
       if ('speechSynthesis' in window) {
         try { window.speechSynthesis.cancel(); } catch {}
@@ -193,6 +261,87 @@
       } catch {
         speakFallback();
       }
+    },
+
+    playConjugation(slug, tenseKey, pronounIdx, fallbackText, targetEl) {
+      this.stop();
+      const token = this.playToken;
+      if (targetEl) {
+        this.activeBtn = targetEl;
+        targetEl.classList.add('is-playing');
+      }
+
+      const finish = () => {
+        if (this.playToken !== token) return;
+        if (this.activeBtn === targetEl && targetEl) {
+          targetEl.classList.remove('is-playing');
+          this.activeBtn = null;
+        }
+      };
+
+      const timings = CONJ_TIMINGS[slug] && CONJ_TIMINGS[slug][tenseKey];
+      const slice = timings && timings[pronounIdx];
+      if (!slice || !Array.isArray(slice) || slice.length < 2) {
+        this.speakText(fallbackText, targetEl);
+        return;
+      }
+
+      const start = Math.max(0, slice[0]);
+      const duration = Math.max(0.15, slice[1] - start);
+      const ctx = this._getAudioContext();
+      if (!ctx) {
+        this.speakText(fallbackText, targetEl);
+        return;
+      }
+
+      this._loadSpriteBuffer(slug)
+        .then((audioBuffer) => {
+          if (this.playToken !== token) return;
+          const src = ctx.createBufferSource();
+          src.buffer = audioBuffer;
+          src.connect(ctx.destination);
+          this.activeSource = src;
+          src.onended = () => {
+            if (this.activeSource === src) this.activeSource = null;
+            finish();
+          };
+          const safeDur = Math.min(duration, Math.max(0.05, audioBuffer.duration - start));
+          src.start(0, start, safeDur);
+        })
+        .catch(() => {
+          if (this.playToken !== token) return;
+          this.speakText(fallbackText, targetEl);
+        });
+    },
+
+    speakText(text, targetEl) {
+      this.stop();
+      if (!HAS_SPEECH || !text) return;
+      if (targetEl) {
+        this.activeBtn = targetEl;
+        targetEl.classList.add('is-playing');
+      }
+      const finish = () => {
+        if (this.activeBtn === targetEl && targetEl) {
+          targetEl.classList.remove('is-playing');
+          this.activeBtn = null;
+        }
+      };
+      try {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = 'pt-PT';
+        utter.rate = 0.88;
+        const voices = window.speechSynthesis.getVoices() || [];
+        const ptPT = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('pt-pt'));
+        const ptAny = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('pt'));
+        if (ptPT) utter.voice = ptPT;
+        else if (ptAny) utter.voice = ptAny;
+        utter.onend = finish;
+        utter.onerror = finish;
+        window.speechSynthesis.speak(utter);
+      } catch {
+        finish();
+      }
     }
   };
 
@@ -207,6 +356,7 @@
     queue: [],                      // Ordered array of verb IDs currently in study deck
     repeatIds: new Set(),           // Verbs user clicked "Daha değil!" on in this session
     animating: false,
+    activeTense: 'presente',        // 'presente' | 'passado' | 'imperfeito' | 'futuro'
     lastAction: null,               // { type: 'learned'|'repeat', verbId, prevQueue }
     undoTimer: null,
     user: null,                     // { id, email, name, avatarUrl } when signed in
@@ -427,43 +577,260 @@
     }
   }
 
+  const SPEAKER_SVG = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+    </svg>`;
+  const SPEAKER_MINI_SVG = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+    </svg>`;
+  const FLIP_SVG = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+      <path d="M3 3v5h5"></path>
+    </svg>`;
+
+  function formatConjugationCell(cell) {
+    if (!cell) return { html: '—', text: '', isLong: false };
+    const prefix = cell[0] || '';
+    const highlight = cell[1] || '';
+    const kind = cell[2] || 'r';
+    const suffix = cell[3] || '';
+    const plain = prefix + highlight + suffix;
+
+    let html = '';
+    if (kind === 'f') {
+      html = (prefix ? `<span class="end-aux">${escapeHtml(prefix)}</span>` : '')
+        + escapeHtml(highlight);
+    } else if (kind === 'i') {
+      html = escapeHtml(prefix) + `<span class="end-irreg">${escapeHtml(highlight)}</span>`;
+    } else {
+      html = escapeHtml(prefix) + `<span class="end-reg">${escapeHtml(highlight)}</span>`;
+    }
+
+    if (suffix) {
+      if (suffix.startsWith('-')) {
+        const spaceIdx = suffix.indexOf(' ');
+        if (spaceIdx > 0) {
+          html += `<span class="end-pron">${escapeHtml(suffix.slice(0, spaceIdx))}</span>${escapeHtml(suffix.slice(spaceIdx))}`;
+        } else {
+          html += `<span class="end-pron">${escapeHtml(suffix)}</span>`;
+        }
+      } else {
+        html += escapeHtml(suffix);
+      }
+    }
+
+    return { html, text: plain, isLong: plain.length >= 16 };
+  }
+
+  function renderConjugationBody(card, verb, tenseKey) {
+    const data = CONJ[verb.slug];
+    if (!data) return;
+
+    const tenseInfo = TENSE_BY_KEY.get(tenseKey) || TENSES[0];
+    const rows = (data.tenses && data.tenses[tenseInfo.key]) || [];
+
+    card.querySelectorAll('.tense-tab').forEach((tab) => {
+      const active = tab.dataset.tense === tenseInfo.key;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+
+    const descEl = card.querySelector('.tense-desc');
+    if (descEl) {
+      if (tenseInfo.key === 'futuro' && verb.slug === 'ir') {
+        descEl.textContent = 'Gelecek Zaman (Futuro Simples)';
+      } else {
+        descEl.textContent = tenseInfo.desc;
+      }
+    }
+
+    const hasRowAudio = Boolean(CONJ_TIMINGS[verb.slug] || HAS_SPEECH);
+    const noteEl = card.querySelector('.conj-note');
+    if (noteEl) {
+      let noteText = data.note || '';
+      if (noteText.includes('Passado') && tenseInfo.key !== 'passado') {
+        noteText = hasRowAudio ? 'Satıra dokunarak çekimli telaffuzu dinleyebilirsiniz' : '';
+      } else if (!noteText && hasRowAudio) {
+        noteText = 'Satıra dokunarak çekimli telaffuzu dinleyebilirsiniz';
+      }
+      noteEl.textContent = noteText;
+      noteEl.classList.toggle('hidden', !noteText);
+    }
+
+    const listEl = card.querySelector('.conj-list');
+    if (!listEl) return;
+
+    listEl.innerHTML = PRONOUNS.map((pronoun, idx) => {
+      const cell = rows[idx] || null;
+      const formatted = formatConjugationCell(cell);
+      if (!cell) {
+        return `
+          <div class="conj-row is-empty">
+            <span class="conj-pronoun">${pronoun}</span>
+            <span class="conj-form is-dash">—</span>
+          </div>
+        `;
+      }
+      const isImpersonal = ['haver', 'chover', 'nevar', 'doer', 'apetecer', 'acontecer'].includes(verb.slug);
+      const spoken = isImpersonal ? formatted.text : `${SPOKEN_PRONOUNS[idx]} ${formatted.text}`;
+      const audioChip = hasRowAudio
+        ? `<span class="conj-audio" aria-hidden="true">${SPEAKER_MINI_SVG}</span>`
+        : '';
+      return `
+        <button type="button" class="conj-row" data-tense="${tenseInfo.key}" data-idx="${idx}" data-speak="${escapeHtml(spoken)}" aria-label="${escapeHtml(pronoun)} ${escapeHtml(formatted.text)} telaffuzunu dinle">
+          <span class="conj-pronoun">${pronoun}</span>
+          <span class="conj-form ${formatted.isLong ? 'is-long' : ''}">${formatted.html}</span>
+          ${audioChip}
+        </button>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('button.conj-row').forEach((rowBtn) => {
+      rowBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      rowBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const tKey = rowBtn.dataset.tense;
+        const pIdx = parseInt(rowBtn.dataset.idx, 10);
+        const phrase = rowBtn.dataset.speak;
+        AudioPlayer.playConjugation(verb.slug, tKey, pIdx, phrase, rowBtn);
+      });
+    });
+  }
+
+  function toggleCardFlip(card, forceState) {
+    if (!card || state.animating) return;
+    AudioPlayer.stop();
+    const nextFlipped = typeof forceState === 'boolean'
+      ? forceState
+      : !card.classList.contains('is-flipped');
+    card.classList.toggle('is-flipped', nextFlipped);
+    card.setAttribute('aria-expanded', String(nextFlipped));
+    if (nextFlipped) {
+      const verb = VERB_BY_ID.get(parseInt(card.dataset.verbId, 10));
+      if (verb) AudioPlayer.prefetchConjugation(verb.slug);
+    }
+  }
+
   function createCardElement(verb, layerClass) {
     const ptCls = verb.pt.length >= 12 ? 'pt-sm' : verb.pt.length >= 9 ? 'pt-md' : '';
     const trCls = verb.tr.length >= 22 ? 'tr-sm' : '';
     const enCls = verb.en.length >= 22 ? 'en-sm' : '';
+    const conjData = CONJ[verb.slug];
+    const hasConj = Boolean(conjData);
 
     const card = document.createElement('article');
     card.className = `verb-card ${layerClass}`;
     card.dataset.verbId = String(verb.id);
+
+    const frontPillsHtml = `
+      <div class="card-bottom-pills">
+        <button type="button" class="audio-btn" aria-label="${escapeHtml(verb.pt)} telaffuzunu dinle">
+          ${SPEAKER_SVG}
+          <span>Dinle</span>
+        </button>
+        ${hasConj ? `
+          <button type="button" class="flip-btn is-primary" data-flip-action="open" aria-label="${escapeHtml(verb.pt)} fiil çekimlerini göster">
+            ${FLIP_SVG}
+            <span>Çekimler</span>
+          </button>
+        ` : ''}
+      </div>
+    `;
+
+    let backFaceHtml = '';
+    if (layerClass === 'is-active' && hasConj) {
+      const badgeCls = `badge-${conjData.badgeKind || 'reg'}`;
+      const shortTr = verb.tr.split('/')[0].trim();
+      const tabsHtml = TENSES.map((t) => `
+        <button type="button" class="tense-tab ${t.key === state.activeTense ? 'active' : ''}" role="tab" aria-selected="${t.key === state.activeTense}" data-tense="${t.key}">
+          ${t.label}
+        </button>
+      `).join('');
+
+      backFaceHtml = `
+        <div class="card-face card-back" aria-label="${escapeHtml(verb.pt)} fiil çekimleri">
+          <div class="back-header">
+            <div class="verb-type-badge ${badgeCls}">${escapeHtml(conjData.badge)}</div>
+            <div class="back-title-row">
+              <span class="back-verb-pt">${escapeHtml(verb.pt)}</span>
+              <span class="back-verb-sep">•</span>
+              <span class="back-verb-tr">${escapeHtml(shortTr)}</span>
+            </div>
+          </div>
+
+          <div class="tense-tabs" role="tablist" aria-label="Fiil zamanları">
+            ${tabsHtml}
+          </div>
+          <div class="tense-desc"></div>
+
+          <div class="conj-list"></div>
+          <div class="conj-note"></div>
+
+          <div class="card-bottom-pills">
+            <button type="button" class="flip-btn" data-flip-action="close" aria-label="Kartın ön yüzüne dön">
+              ${FLIP_SVG}
+              <span>Ön yüze dön</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
     card.innerHTML = `
       <div class="swipe-stamp stamp-yes" aria-hidden="true">ÖĞRENDİM ✓</div>
       <div class="swipe-stamp stamp-no" aria-hidden="true">DAHA DEĞİL!</div>
-      <div class="card-ch-tag">Chapter ${verb.ch} • ${escapeHtml(verb.chTitle)}</div>
-      <div class="verb-pt ${ptCls}">${escapeHtml(verb.pt)}</div>
-      <div class="verb-tr ${trCls}">${escapeHtml(verb.tr)}</div>
-      <div class="verb-en ${enCls}">${escapeHtml(verb.en)}</div>
-      <div class="card-art">
-        <img src="${verb.img}" alt="${escapeHtml(verb.pt)} — ${escapeHtml(verb.tr)}" draggable="false">
+      <div class="card-inner">
+        <div class="card-face card-front">
+          <div class="card-ch-tag">Chapter ${verb.ch} • ${escapeHtml(verb.chTitle)}</div>
+          <div class="verb-pt ${ptCls}">${escapeHtml(verb.pt)}</div>
+          <div class="verb-tr ${trCls}">${escapeHtml(verb.tr)}</div>
+          <div class="verb-en ${enCls}">${escapeHtml(verb.en)}</div>
+          <div class="card-art">
+            <img src="${verb.img}" alt="${escapeHtml(verb.pt)} — ${escapeHtml(verb.tr)}" draggable="false">
+          </div>
+          ${frontPillsHtml}
+        </div>
+        ${backFaceHtml}
       </div>
-      <button type="button" class="audio-btn" aria-label="${escapeHtml(verb.pt)} telaffuzunu dinle">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-        </svg>
-        <span>Dinle (PT)</span>
-      </button>
     `;
 
     const audioBtn = card.querySelector('.audio-btn');
-    audioBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
-    audioBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      AudioPlayer.play(verb, audioBtn);
+    if (audioBtn) {
+      audioBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      audioBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        AudioPlayer.play(verb, audioBtn);
+      });
+    }
+
+    card.querySelectorAll('.flip-btn').forEach((btn) => {
+      btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleCardFlip(card);
+      });
     });
 
     if (layerClass === 'is-active') {
-      attachSwipeGestures(card, verb);
+      if (hasConj) {
+        renderConjugationBody(card, verb, state.activeTense);
+        card.querySelectorAll('.tense-tab').forEach((tab) => {
+          tab.addEventListener('pointerdown', (e) => e.stopPropagation());
+          tab.addEventListener('click', (e) => {
+            e.stopPropagation();
+            AudioPlayer.stop();
+            state.activeTense = tab.dataset.tense;
+            renderConjugationBody(card, verb, state.activeTense);
+          });
+        });
+      }
+      attachSwipeGestures(card, verb, hasConj);
     }
     return card;
   }
@@ -603,12 +970,14 @@
     showToast('Son işlem geri alındı');
   }
 
-  /* ==================== POINTER DRAG PHYSICS ==================== */
-  function attachSwipeGestures(card) {
+  /* ==================== POINTER DRAG & TAP-TO-FLIP PHYSICS ==================== */
+  function attachSwipeGestures(card, _verb, canFlip) {
     let dragging = false;
+    let movedPastDeadzone = false;
     let pointerId = null;
     let startX = 0;
     let startY = 0;
+    let startTime = 0;
     let dx = 0;
     let dy = 0;
     let lastX = 0;
@@ -620,20 +989,21 @@
 
     card.addEventListener('pointerdown', (e) => {
       if (state.animating) return;
-      if (e.target.closest('.audio-btn')) return;
+      if (e.target.closest('.audio-btn, .flip-btn, .tense-tab, button.conj-row')) return;
       if (e.button !== undefined && e.button !== 0) return;
 
       dragging = true;
+      movedPastDeadzone = false;
       pointerId = e.pointerId;
       startX = e.clientX;
       startY = e.clientY;
+      startTime = performance.now();
       lastX = startX;
-      lastTime = performance.now();
+      lastTime = startTime;
       dx = 0;
       dy = 0;
       velocityX = 0;
 
-      card.classList.add('is-dragging');
       try { card.setPointerCapture(pointerId); } catch {}
     });
 
@@ -646,6 +1016,12 @@
       velocityX = (e.clientX - lastX) / dt;
       lastX = e.clientX;
       lastTime = now;
+
+      if (!movedPastDeadzone) {
+        if (Math.hypot(dx, dy) < 6) return;
+        movedPastDeadzone = true;
+        card.classList.add('is-dragging');
+      }
 
       const rot = dx * 0.055;
       card.style.transform = `translate3d(${dx}px, ${dy * 0.22}px, 0) rotate(${rot}deg)`;
@@ -668,11 +1044,37 @@
       }
     });
 
-    function endDrag(e) {
+    function snapBack() {
+      card.classList.remove('is-dragging');
+      card.style.transform = '';
+      if (stampYes) stampYes.style.opacity = '0';
+      if (stampNo) stampNo.style.opacity = '0';
+
+      const nextCard = el.stack.querySelector('.verb-card.is-next');
+      if (nextCard) {
+        nextCard.style.transition = '';
+        nextCard.style.transform = '';
+      }
+    }
+
+    function endDrag(e, isCancel) {
       if (!dragging || (pointerId !== null && e.pointerId !== pointerId)) return;
       dragging = false;
       try { card.releasePointerCapture(pointerId); } catch {}
       pointerId = null;
+
+      if (isCancel) {
+        snapBack();
+        return;
+      }
+
+      const elapsed = performance.now() - startTime;
+      const dist = Math.hypot(dx, dy);
+      if (!movedPastDeadzone && dist < 10 && elapsed < 450 && canFlip) {
+        snapBack();
+        toggleCardFlip(card);
+        return;
+      }
 
       const passedRight = dx > 92 || (velocityX > 0.5 && dx > 34);
       const passedLeft = dx < -92 || (velocityX < -0.5 && dx < -34);
@@ -682,22 +1084,12 @@
       } else if (passedLeft) {
         commitSwipe('left');
       } else {
-        // Spring snap back
-        card.classList.remove('is-dragging');
-        card.style.transform = '';
-        if (stampYes) stampYes.style.opacity = '0';
-        if (stampNo) stampNo.style.opacity = '0';
-
-        const nextCard = el.stack.querySelector('.verb-card.is-next');
-        if (nextCard) {
-          nextCard.style.transition = '';
-          nextCard.style.transform = '';
-        }
+        snapBack();
       }
     }
 
-    card.addEventListener('pointerup', endDrag);
-    card.addEventListener('pointercancel', endDrag);
+    card.addEventListener('pointerup', (e) => endDrag(e, false));
+    card.addEventListener('pointercancel', (e) => endDrag(e, true));
   }
 
   /* ==================== CHAPTERS & PROGRESS MODAL ==================== */
@@ -1056,7 +1448,12 @@
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
       commitSwipe('right');
-    } else if (e.key === ' ' || e.key.toLowerCase() === 's') {
+    } else if (e.key === ' ' || e.key.toLowerCase() === 'f') {
+      if (e.target && e.target.tagName === 'BUTTON') return;
+      e.preventDefault();
+      const activeCard = el.stack.querySelector('.verb-card.is-active');
+      if (activeCard) toggleCardFlip(activeCard);
+    } else if (e.key.toLowerCase() === 's') {
       if (e.target && e.target.tagName === 'BUTTON') return;
       e.preventDefault();
       const activeCard = el.stack.querySelector('.verb-card.is-active');
@@ -1064,6 +1461,16 @@
         const verb = VERB_BY_ID.get(state.queue[0]);
         const btn = activeCard.querySelector('.audio-btn');
         if (verb) AudioPlayer.play(verb, btn);
+      }
+    } else if (['1', '2', '3', '4'].includes(e.key)) {
+      const activeCard = el.stack.querySelector('.verb-card.is-active.is-flipped');
+      if (activeCard && state.queue.length > 0) {
+        const idx = parseInt(e.key, 10) - 1;
+        const verb = VERB_BY_ID.get(state.queue[0]);
+        if (verb && TENSES[idx]) {
+          state.activeTense = TENSES[idx].key;
+          renderConjugationBody(activeCard, verb, state.activeTense);
+        }
       }
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       undoLastAction();

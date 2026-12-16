@@ -65,11 +65,19 @@ async function readBoundedJson(request, maxBytes) {
 }
 
 function handleConfig(env) {
-  const googleClientId = env?.GOOGLE_CLIENT_ID || null;
-  const authReady = Boolean(googleClientId && env?.SESSION_SECRET && env?.DB);
+  const googleClientId = typeof env?.GOOGLE_CLIENT_ID === 'string' ? env.GOOGLE_CLIENT_ID.trim() : '';
+  const hasGoogleClientId = Boolean(googleClientId);
+  const hasSessionSecret = Boolean(typeof env?.SESSION_SECRET === 'string' && env.SESSION_SECRET.trim());
+  const hasDb = Boolean(env?.DB);
+  const authReady = hasGoogleClientId && hasSessionSecret && hasDb;
   return jsonResponse({
     googleClientId: authReady ? googleClientId : null,
     configured: authReady,
+    checks: {
+      googleClientId: hasGoogleClientId,
+      sessionSecret: hasSessionSecret,
+      db: hasDb,
+    },
   });
 }
 

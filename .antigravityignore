@@ -1,0 +1,24 @@
+# Dependencies & build caches
+node_modules/
+.wrangler/
+dist/
+build/
+.cache/
+coverage/
+
+# Logs & lockfiles
+*.log
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Bulky static media assets (avoids context/indexing bloat)
+public/assets/audio/
+public/assets/img/verbs/
+
+# Environment & OS files
+.dev.vars
+.env
+.env.*
+.DS_Store
+Thumbs.db
