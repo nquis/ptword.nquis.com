@@ -347,10 +347,36 @@ button:focus-visible {
   display: flex;
   align-items: center;
   justify-content: center;
+  perspective: 1200px;
 }
 
-/* Individual Vertical Passport Card */
+/* Individual Vertical Passport Card (outer swipe shell) */
 .verb-card {
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform, opacity;
+  transform-origin: center 75%;
+}
+
+/* 3D Flip Container inside swipe shell */
+.card-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  transform-style: preserve-3d;
+  transition: transform 0.56s cubic-bezier(0.22, 0.9, 0.32, 1);
+}
+
+.verb-card.is-flipped .card-inner {
+  transform: rotateY(180deg);
+}
+
+/* Shared Front & Back Card Face */
+.card-face {
   position: absolute;
   inset: 0;
   border-radius: 22px;
@@ -359,15 +385,33 @@ button:focus-visible {
   background-size: 100% 100%;
   background-repeat: no-repeat;
   box-shadow: var(--shadow-card);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.card-front {
   text-align: center;
-  padding: clamp(58px, 11.5%, 74px) clamp(22px, 7.5%, 32px) clamp(52px, 10%, 62px) clamp(22px, 7.5%, 32px);
-  user-select: none;
-  -webkit-user-select: none;
-  will-change: transform, opacity;
-  transform-origin: center 75%;
+  padding: clamp(54px, 10.5%, 70px) clamp(22px, 7.5%, 32px) clamp(54px, 10.5%, 64px) clamp(22px, 7.5%, 32px);
+  z-index: 2;
+}
+
+.card-back {
+  transform: rotateY(180deg);
+  text-align: left;
+  padding: clamp(48px, 9.2%, 54px) clamp(18px, 5.8%, 24px) clamp(50px, 9.6%, 58px) clamp(18px, 5.8%, 24px);
+  box-shadow: 0 20px 42px rgba(27, 58, 92, 0.24), inset 0 0 0 2px rgba(27, 58, 92, 0.12);
+  pointer-events: none;
+}
+
+.verb-card.is-flipped .card-front {
+  pointer-events: none;
+}
+
+.verb-card.is-flipped .card-back {
+  pointer-events: auto;
 }
 
 .verb-card.is-active {
@@ -518,33 +562,51 @@ button:focus-visible {
   -webkit-user-drag: none;
 }
 
-/* Audio Pronunciation Pill */
-.audio-btn {
+/* Bottom Card Action Pills (Dinle + Çekimler / Ön yüze dön) */
+.card-bottom-pills {
   position: absolute;
-  bottom: 22px;
+  bottom: 20px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.audio-btn,
+.flip-btn {
   height: 32px;
-  padding: 0 14px;
+  padding: 0 13px;
   border-radius: 999px;
-  background: rgba(255, 250, 242, 0.92);
+  background: rgba(255, 250, 242, 0.94);
   border: 1.5px solid rgba(27, 58, 92, 0.22);
   font-size: 12px;
   font-weight: 700;
   color: var(--navy);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   box-shadow: 0 4px 10px rgba(30, 20, 10, 0.1);
   transition: transform 0.14s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
-.audio-btn:hover {
+.audio-btn:hover,
+.flip-btn:hover {
   background: #FFFDF8;
   border-color: var(--navy);
 }
-.audio-btn:active {
-  transform: translateX(-50%) scale(0.94);
+.audio-btn:active,
+.flip-btn:active {
+  transform: scale(0.94);
+}
+.flip-btn.is-primary {
+  background: rgba(27, 58, 92, 0.93);
+  color: #FDF7EC;
+  border-color: var(--navy);
+}
+.flip-btn.is-primary:hover {
+  background: var(--navy-deep);
 }
 .audio-btn.is-playing {
   background: var(--navy);
@@ -552,9 +614,11 @@ button:focus-visible {
   border-color: var(--navy);
   box-shadow: 0 0 0 4px rgba(68, 145, 139, 0.32);
 }
-.audio-btn svg {
-  width: 15px;
-  height: 15px;
+.audio-btn svg,
+.flip-btn svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }
 .audio-btn.is-playing svg {
   animation: pulseWave 0.65s ease-in-out infinite alternate;
@@ -562,6 +626,284 @@ button:focus-visible {
 @keyframes pulseWave {
   from { transform: scale(0.92); opacity: 0.8; }
   to { transform: scale(1.16); opacity: 1; }
+}
+
+/* ==================== BACK FACE: CONJUGATION TABLE ==================== */
+.back-header {
+  width: 100%;
+  text-align: center;
+  padding-bottom: 7px;
+  border-bottom: 1.5px dashed rgba(125, 106, 84, 0.28);
+  flex-shrink: 0;
+}
+.verb-type-badge {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.75px;
+  text-transform: uppercase;
+  padding: 2.5px 9px;
+  border-radius: 999px;
+  margin-bottom: 4px;
+  max-width: 82%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.verb-type-badge.badge-reg {
+  background: rgba(68, 145, 139, 0.13);
+  color: #276964;
+  border: 1px solid rgba(68, 145, 139, 0.28);
+}
+.verb-type-badge.badge-irreg {
+  background: rgba(198, 93, 59, 0.14);
+  color: #A64222;
+  border: 1px solid rgba(198, 93, 59, 0.28);
+}
+.verb-type-badge.badge-refl {
+  background: rgba(27, 58, 92, 0.11);
+  color: var(--navy);
+  border: 1px solid rgba(27, 58, 92, 0.24);
+}
+.verb-type-badge.badge-imp {
+  background: rgba(212, 155, 53, 0.18);
+  color: #7D530C;
+  border: 1px solid rgba(212, 155, 53, 0.36);
+}
+
+.back-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+.back-verb-pt {
+  font-size: clamp(19px, 5.4vw, 24px);
+  font-weight: 800;
+  color: var(--ink);
+  letter-spacing: -0.3px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.back-verb-sep {
+  color: #9E8A72;
+  font-weight: 600;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.back-verb-tr {
+  font-size: clamp(12px, 3.4vw, 13.5px);
+  font-weight: 700;
+  color: var(--teal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 4 Tense Tabs */
+.tense-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  margin-top: 9px;
+  background: rgba(27, 58, 92, 0.08);
+  padding: 3px;
+  border-radius: 11px;
+  flex-shrink: 0;
+}
+.tense-tab {
+  text-align: center;
+  padding: 6px 2px;
+  border-radius: 8px;
+  font-size: clamp(10px, 2.7vw, 11px);
+  font-weight: 700;
+  color: #36506B;
+  letter-spacing: -0.15px;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  white-space: nowrap;
+}
+.tense-tab:hover:not(.active) {
+  background: rgba(255, 252, 245, 0.65);
+  color: var(--navy);
+}
+.tense-tab.active {
+  background: var(--navy);
+  color: #FDF7EC;
+  box-shadow: 0 2px 6px rgba(27, 58, 92, 0.25);
+}
+
+.tense-desc {
+  width: 100%;
+  text-align: center;
+  font-family: 'Lora', Georgia, serif;
+  font-style: italic;
+  font-size: clamp(10px, 2.8vw, 11px);
+  color: var(--sepia);
+  margin: 6px 0 7px 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 5 Pronoun Conjugation Rows */
+.conj-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5.5px;
+  flex-shrink: 0;
+}
+.conj-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(6.5px, 1.5vh, 8.5px) 9px clamp(6.5px, 1.5vh, 8.5px) 11px;
+  border-radius: 11px;
+  background: rgba(255, 252, 245, 0.88);
+  border: 1px solid rgba(27, 58, 92, 0.13);
+  box-shadow: 0 1px 3px rgba(40, 26, 12, 0.05);
+  gap: 6px;
+  text-align: left;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+button.conj-row:hover {
+  background: #FFFDF8;
+  border-color: rgba(27, 58, 92, 0.3);
+}
+button.conj-row:active {
+  transform: scale(0.985);
+}
+.conj-row.is-empty {
+  opacity: 0.56;
+  cursor: default;
+}
+.conj-row.is-playing {
+  border-color: var(--teal);
+  background: rgba(235, 250, 248, 0.94);
+}
+
+.conj-pronoun {
+  font-family: 'Lora', Georgia, serif;
+  font-style: italic;
+  font-size: clamp(10.5px, 2.9vw, 11.5px);
+  font-weight: 600;
+  color: #6E5D4B;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.conj-form {
+  font-size: clamp(13.5px, 3.8vw, 15.5px);
+  font-weight: 800;
+  color: var(--navy-deep);
+  flex: 1;
+  text-align: right;
+  letter-spacing: -0.15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conj-form.is-long {
+  font-size: clamp(11.5px, 3.1vw, 13.5px);
+  letter-spacing: -0.25px;
+}
+.conj-form.is-dash {
+  color: #A69886;
+  font-weight: 600;
+}
+.conj-form .end-irreg {
+  color: #B84C29;
+}
+.conj-form .end-reg {
+  color: #2D7A74;
+}
+.conj-form .end-aux {
+  color: #2D7A74;
+  font-weight: 700;
+}
+.conj-form .end-pron {
+  color: #3A5A7C;
+  font-weight: 700;
+}
+
+.conj-audio {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(27, 58, 92, 0.08);
+  color: var(--navy);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-left: 2px;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+.conj-audio svg {
+  width: 12px;
+  height: 12px;
+}
+.conj-row.is-playing .conj-audio {
+  background: var(--teal);
+  color: #FDF7EC;
+}
+.conj-row.is-playing .conj-audio svg {
+  animation: pulseWave 0.6s ease-in-out infinite alternate;
+}
+
+.conj-note {
+  max-width: 82%;
+  margin: 7px auto 0 auto;
+  text-align: center;
+  font-family: 'Lora', Georgia, serif;
+  font-style: italic;
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--sepia);
+  flex-shrink: 0;
+}
+
+/* Compact screen height adjustments (e.g. iPhone SE 667px) */
+@media (max-height: 700px) {
+  .card-back {
+    padding: 44px 18px 48px 18px;
+  }
+  .back-header {
+    padding-bottom: 5px;
+  }
+  .tense-tabs {
+    margin-top: 6px;
+  }
+  .tense-tab {
+    padding: 4.5px 2px;
+  }
+  .tense-desc {
+    margin: 4px 0 5px 0;
+  }
+  .conj-list {
+    gap: 4px;
+  }
+  .conj-row {
+    padding: 5.5px 8px 5.5px 10px;
+  }
+  .conj-note {
+    margin-top: 4px;
+    font-size: 9.5px;
+  }
+  .card-bottom-pills {
+    bottom: 16px;
+  }
+  .audio-btn,
+  .flip-btn {
+    height: 29px;
+    font-size: 11px;
+    padding: 0 11px;
+  }
 }
 
 /* ==================== COMPLETION CARD ==================== */
