@@ -15,6 +15,7 @@
       "database_name": "ptword-db"
     }
   ],
+  "previews": {},
   "observability": {
     "enabled": true,
     "logs": {
