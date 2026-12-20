@@ -62,6 +62,26 @@
         </div>
       </div>
 
+      <div class="mode-bar" role="tablist" aria-label="Çalışma modu">
+        <div class="mode-seg">
+          <button type="button" class="mode-tab active" id="tab-mode-cards" role="tab" aria-selected="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="4" width="12" height="16" rx="2"></rect>
+              <path d="M16 7h2a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H10"></path>
+            </svg>
+            <span>Kartlar</span>
+          </button>
+          <button type="button" class="mode-tab" id="tab-mode-quiz" role="tab" aria-selected="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+            </svg>
+            <span>Yazarak Tekrar</span>
+            <span class="mode-cnt" id="quiz-learned-badge">0</span>
+          </button>
+        </div>
+      </div>
+
       <div class="progress-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="240" aria-valuenow="0" id="progress-bar-role">
         <div class="progress-track">
           <div class="progress-fill" id="progress-fill" style="width: 0%;"></div>
@@ -86,6 +106,163 @@
           <button type="button" class="complete-btn primary" id="btn-complete-chapters">Diğer Bölümlere Bak</button>
           <button type="button" class="complete-btn secondary" id="btn-complete-reset">Bu Desteyi Tekrar Çalış</button>
         </div>
+      </div>
+    </main>
+
+    <!-- Practice Recall Quiz Stage (TR / EN typing test on learned verbs) -->
+    <main class="quiz-stage hidden" id="quiz-stage" aria-live="polite">
+      <!-- Empty State (no learned verbs yet) -->
+      <div class="quiz-card quiz-empty hidden" id="quiz-empty">
+        <div class="visa-seal quiz-empty-seal" aria-hidden="true">
+          <span class="visa-seal-top">YAZARAK TEKRAR</span>
+          <span class="visa-seal-check">✎</span>
+          <span class="visa-seal-bot">TR • EN</span>
+        </div>
+        <h2 class="quiz-empty-title" id="quiz-empty-title">Henüz Öğrenilen Fiil Yok</h2>
+        <p class="quiz-empty-desc" id="quiz-empty-desc">Önce kartlar bölümünde bildiğin fiilleri “Öğrendim!” olarak işaretle; sonra burada Türkçe veya İngilizce yazarak kendini test et.</p>
+        <div class="quiz-empty-actions">
+          <button type="button" class="complete-btn primary" id="btn-quiz-empty-cards">Kartlara Dön</button>
+          <button type="button" class="complete-btn secondary hidden" id="btn-quiz-empty-all">Tüm Öğrenilenlerle Başla</button>
+        </div>
+      </div>
+
+      <!-- Active Question Card -->
+      <div class="quiz-card hidden" id="quiz-question">
+        <div class="quiz-top-row">
+          <div class="q-meta-pill">
+            <span id="q-counter">Soru 1 / 1</span>
+            <span aria-hidden="true">•</span>
+            <span class="q-streak" id="q-streak">🔥 0 Seri</span>
+          </div>
+          <button type="button" class="q-exit-btn" id="btn-quiz-finish" title="Testi bitir ve özeti gör">Bitir ✕</button>
+        </div>
+
+        <div class="q-ch" id="q-chapter"></div>
+        <div class="q-verb" id="q-verb"></div>
+
+        <div class="q-tools">
+          <button type="button" class="q-pill" id="btn-quiz-audio" aria-label="Telaffuzu dinle">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <span>Dinle</span>
+          </button>
+          <button type="button" class="q-pill hint" id="btn-quiz-hint" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 18h6"></path>
+              <path d="M10 22h4"></path>
+              <path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>
+            </svg>
+            <span>İpucu</span>
+          </button>
+        </div>
+
+        <form class="q-prompt-box" id="quiz-form" autocomplete="off">
+          <label class="q-label" for="quiz-input">Bu fiilin anlamını yazın:</label>
+          <div class="q-input-wrap">
+            <input
+              type="text"
+              class="q-input"
+              id="quiz-input"
+              placeholder="Türkçe veya İngilizce..."
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
+              enterkeyhint="done"
+            >
+            <span class="q-lang-tag" aria-hidden="true">TR / EN</span>
+          </div>
+          <div class="q-subnote">Türkçe veya İngilizce kabul edilir · Enter ile gönder</div>
+        </form>
+
+        <button type="button" class="hint-preview" id="quiz-hint-preview" aria-label="Görsel ipucunu aç">
+          <span class="hint-thumb"><img id="q-hint-img" alt="" draggable="false"></span>
+          <span class="hint-copy">
+            <strong id="q-hint-title">Görsel İpucu Gizli</strong>
+            <span id="q-hint-sub">Takılırsan “İpucu”na dokunarak görseli aç</span>
+          </span>
+        </button>
+      </div>
+
+      <!-- Feedback Card (Correct / Wrong) -->
+      <div class="quiz-card hidden" id="quiz-feedback">
+        <div class="quiz-top-row">
+          <div class="res-stamp" id="fb-stamp">✓ DOĞRU CEVAP!</div>
+          <button type="button" class="q-exit-btn" id="btn-quiz-finish-fb" title="Testi bitir ve özeti gör">Bitir ✕</button>
+        </div>
+
+        <div class="q-verb sm" id="fb-verb"></div>
+        <div class="user-ans-chip" id="fb-user-chip"></div>
+        <div class="fb-note hidden" id="fb-note"></div>
+
+        <div class="ans-reveal">
+          <div class="ans-tr" id="fb-tr"></div>
+          <div class="ans-en" id="fb-en"></div>
+        </div>
+
+        <div class="res-art">
+          <img id="fb-img" alt="" draggable="false">
+        </div>
+
+        <div class="q-tools fb-tools">
+          <button type="button" class="q-pill" id="btn-fb-audio" aria-label="Telaffuzu dinle">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <span>Dinle</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Session Summary Card -->
+      <div class="quiz-card quiz-summary hidden" id="quiz-summary">
+        <div class="summary-seal" id="sum-seal">
+          <span class="seal-pct" id="sum-pct">%0</span>
+          <span class="seal-sub" id="sum-seal-sub">TAMAMLANDI</span>
+        </div>
+        <h2 class="sum-title" id="sum-title">Tekrar Tamamlandı!</h2>
+        <p class="sum-sub" id="sum-sub"></p>
+
+        <div class="sum-metrics">
+          <div class="sum-box">
+            <div class="sum-num teal" id="sum-correct">0</div>
+            <div class="sum-lbl">Doğru</div>
+          </div>
+          <div class="sum-box">
+            <div class="sum-num terra" id="sum-wrong">0</div>
+            <div class="sum-lbl">Yanlış</div>
+          </div>
+          <div class="sum-box">
+            <div class="sum-num" id="sum-streak">🔥 0</div>
+            <div class="sum-lbl">En İyi Seri</div>
+          </div>
+        </div>
+
+        <div class="missed-sec hidden" id="sum-missed-sec">
+          <div class="missed-hdr" id="sum-missed-hdr">Tekrar Listesine Alınanlar</div>
+          <div class="missed-list" id="sum-missed-list"></div>
+        </div>
+      </div>
+
+      <!-- Quiz Bottom Controls -->
+      <div class="q-controls hidden" id="quiz-q-controls">
+        <button type="button" class="q-act-btn sm-sec" id="btn-quiz-skip">Pas geç</button>
+        <button type="button" class="q-act-btn btn-teal" id="btn-quiz-check">Kontrol Et →</button>
+      </div>
+
+      <div class="q-controls hidden" id="quiz-fb-controls">
+        <button type="button" class="q-act-btn sm-sec hidden" id="btn-fb-keep">Geri al (Öğrenildi kalsın)</button>
+        <button type="button" class="q-act-btn btn-teal" id="btn-quiz-next">Sonraki Soru →</button>
+      </div>
+
+      <div class="q-controls hidden" id="quiz-sum-controls">
+        <button type="button" class="q-act-btn sm-sec" id="btn-sum-cards">Kartlara Dön</button>
+        <button type="button" class="q-act-btn btn-teal" id="btn-sum-retry">Yeni Tekrar</button>
       </div>
     </main>
 
@@ -210,6 +387,7 @@
   <script src="js/verbs-data.js"></script>
   <script src="js/conjugations-data.js"></script>
   <script src="js/conj-timings.js"></script>
+  <script src="js/quiz-matcher.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

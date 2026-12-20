@@ -8,6 +8,9 @@
     console.error('Passaporte verb data failed to load.');
     return;
   }
+  const QUIZ_MATCHER = window.PTQuizMatcher
+    ? window.PTQuizMatcher.createMatcher(DATA.verbs)
+    : null;
 
   const PRONOUNS = ['eu', 'tu', 'ele / ela / você', 'nós', 'eles / elas / vocês'];
   const SPOKEN_PRONOUNS = ['eu', 'tu', 'ele', 'nós', 'eles'];
@@ -356,7 +359,23 @@
     queue: [],                      // Ordered array of verb IDs currently in study deck
     repeatIds: new Set(),           // Verbs user clicked "Daha değil!" on in this session
     animating: false,
+    mode: 'cards',                  // 'cards' | 'quiz'
     activeTense: 'presente',        // 'presente' | 'passado' | 'imperfeito' | 'futuro'
+    quiz: {
+      phase: 'empty',               // 'empty' | 'question' | 'feedback' | 'summary'
+      totalLearnedAtStart: 0,
+      queue: [],
+      index: 0,
+      answered: 0,
+      correct: 0,
+      wrong: 0,
+      streak: 0,
+      bestStreak: 0,
+      missedIds: [],
+      restoredIds: new Set(),
+      hintShown: false,
+      lastResult: null
+    },
     lastAction: null,               // { type: 'learned'|'repeat', verbId, prevQueue }
     undoTimer: null,
     user: null,                     // { id, email, name, avatarUrl } when signed in
@@ -368,12 +387,73 @@
 
   /* ==================== DOM REFS ==================== */
   const el = {
+    deckStage: document.getElementById('deck-stage'),
     stack: document.getElementById('card-stack'),
     completeCard: document.getElementById('complete-card'),
     completeTitle: document.getElementById('complete-title'),
     completeDesc: document.getElementById('complete-desc'),
     btnCompleteChapters: document.getElementById('btn-complete-chapters'),
     btnCompleteReset: document.getElementById('btn-complete-reset'),
+
+    tabModeCards: document.getElementById('tab-mode-cards'),
+    tabModeQuiz: document.getElementById('tab-mode-quiz'),
+    quizLearnedBadge: document.getElementById('quiz-learned-badge'),
+
+    quizStage: document.getElementById('quiz-stage'),
+    quizEmpty: document.getElementById('quiz-empty'),
+    quizEmptyTitle: document.getElementById('quiz-empty-title'),
+    quizEmptyDesc: document.getElementById('quiz-empty-desc'),
+    btnQuizEmptyCards: document.getElementById('btn-quiz-empty-cards'),
+    btnQuizEmptyAll: document.getElementById('btn-quiz-empty-all'),
+
+    quizQuestion: document.getElementById('quiz-question'),
+    qCounter: document.getElementById('q-counter'),
+    qStreak: document.getElementById('q-streak'),
+    qChapter: document.getElementById('q-chapter'),
+    qVerb: document.getElementById('q-verb'),
+    btnQuizAudio: document.getElementById('btn-quiz-audio'),
+    btnQuizHint: document.getElementById('btn-quiz-hint'),
+    btnQuizFinish: document.getElementById('btn-quiz-finish'),
+    quizForm: document.getElementById('quiz-form'),
+    quizInput: document.getElementById('quiz-input'),
+    quizHintPreview: document.getElementById('quiz-hint-preview'),
+    qHintImg: document.getElementById('q-hint-img'),
+    qHintTitle: document.getElementById('q-hint-title'),
+    qHintSub: document.getElementById('q-hint-sub'),
+
+    quizFeedback: document.getElementById('quiz-feedback'),
+    btnQuizFinishFb: document.getElementById('btn-quiz-finish-fb'),
+    fbStamp: document.getElementById('fb-stamp'),
+    fbVerb: document.getElementById('fb-verb'),
+    fbUserChip: document.getElementById('fb-user-chip'),
+    fbNote: document.getElementById('fb-note'),
+    fbTr: document.getElementById('fb-tr'),
+    fbEn: document.getElementById('fb-en'),
+    fbImg: document.getElementById('fb-img'),
+    btnFbAudio: document.getElementById('btn-fb-audio'),
+
+    quizSummary: document.getElementById('quiz-summary'),
+    sumSeal: document.getElementById('sum-seal'),
+    sumPct: document.getElementById('sum-pct'),
+    sumSealSub: document.getElementById('sum-seal-sub'),
+    sumTitle: document.getElementById('sum-title'),
+    sumSub: document.getElementById('sum-sub'),
+    sumCorrect: document.getElementById('sum-correct'),
+    sumWrong: document.getElementById('sum-wrong'),
+    sumStreak: document.getElementById('sum-streak'),
+    sumMissedSec: document.getElementById('sum-missed-sec'),
+    sumMissedHdr: document.getElementById('sum-missed-hdr'),
+    sumMissedList: document.getElementById('sum-missed-list'),
+
+    quizQControls: document.getElementById('quiz-q-controls'),
+    btnQuizSkip: document.getElementById('btn-quiz-skip'),
+    btnQuizCheck: document.getElementById('btn-quiz-check'),
+    quizFbControls: document.getElementById('quiz-fb-controls'),
+    btnFbKeep: document.getElementById('btn-fb-keep'),
+    btnQuizNext: document.getElementById('btn-quiz-next'),
+    quizSumControls: document.getElementById('quiz-sum-controls'),
+    btnSumCards: document.getElementById('btn-sum-cards'),
+    btnSumRetry: document.getElementById('btn-sum-retry'),
 
     brandSub: document.getElementById('brand-sub'),
     btnBrand: document.getElementById('btn-brand'),
@@ -484,9 +564,17 @@
     const pct = scopeTotal > 0 ? Math.round((scopeLearned / scopeTotal) * 100) : 100;
 
     el.statCounter.textContent = `${scopeLearned} / ${scopeTotal}`;
-    el.progressFill.style.width = `${pct}%`;
-    el.progressRole.setAttribute('aria-valuemax', String(scopeTotal));
-    el.progressRole.setAttribute('aria-valuenow', String(scopeLearned));
+    el.quizLearnedBadge.textContent = String(scopeLearned);
+    if (state.mode === 'quiz' && state.quiz.queue.length > 0) {
+      const qPct = Math.round((state.quiz.answered / state.quiz.queue.length) * 100);
+      el.progressFill.style.width = `${qPct}%`;
+      el.progressRole.setAttribute('aria-valuemax', String(state.quiz.queue.length));
+      el.progressRole.setAttribute('aria-valuenow', String(state.quiz.answered));
+    } else {
+      el.progressFill.style.width = `${pct}%`;
+      el.progressRole.setAttribute('aria-valuemax', String(scopeTotal));
+      el.progressRole.setAttribute('aria-valuenow', String(scopeLearned));
+    }
 
     if (state.chapter === 0) {
       el.brandSub.textContent = `${TOTAL_VERBS} Fiil • A1/A2`;
@@ -1152,6 +1240,9 @@
     CloudSync.scheduleSave();
     buildQueue();
     renderDeck();
+    if (state.mode === 'quiz') {
+      startQuizSession();
+    }
   }
 
   function setShuffle(enabled, announce = true) {
@@ -1190,6 +1281,9 @@
     hideUndoButton();
     buildQueue();
     renderDeck();
+    if (state.mode === 'quiz') {
+      startQuizSession();
+    }
   }
 
   function resetAllProgress() {
@@ -1201,8 +1295,346 @@
     hideUndoButton();
     buildQueue();
     renderDeck();
+    if (state.mode === 'quiz') {
+      startQuizSession();
+    }
     closeModal();
     showToast(state.user ? 'Bulut ve yerel ilerleme sıfırlandı' : 'Cookie temizlendi, tüm fiiller sıfırlandı');
+  }
+
+  /* ==================== PRACTICE RECALL QUIZ (TR / EN) ==================== */
+  function getQuizScopeLearnedIds() {
+    return getScopeVerbs()
+      .filter((v) => state.learned.has(v.id))
+      .map((v) => v.id);
+  }
+
+  function switchMode(mode) {
+    if (mode !== 'cards' && mode !== 'quiz') return;
+    AudioPlayer.stop();
+    state.mode = mode;
+
+    const isQuiz = mode === 'quiz';
+    el.tabModeCards.classList.toggle('active', !isQuiz);
+    el.tabModeCards.setAttribute('aria-selected', String(!isQuiz));
+    el.tabModeQuiz.classList.toggle('active', isQuiz);
+    el.tabModeQuiz.setAttribute('aria-selected', String(isQuiz));
+
+    el.deckStage.classList.toggle('hidden', isQuiz);
+    el.controlsArea.classList.toggle('hidden', isQuiz);
+    el.quizStage.classList.toggle('hidden', !isQuiz);
+
+    if (isQuiz) {
+      startQuizSession();
+    } else {
+      buildQueue();
+      renderDeck();
+    }
+  }
+
+  function startQuizSession(customIds) {
+    AudioPlayer.stop();
+    const ids = Array.isArray(customIds)
+      ? customIds.filter((id) => VERB_BY_ID.has(id))
+      : getQuizScopeLearnedIds();
+
+    const q = state.quiz;
+    q.totalLearnedAtStart = Array.isArray(customIds) ? ids.length : ids.length;
+    q.queue = shuffleArray(ids);
+    q.index = 0;
+    q.answered = 0;
+    q.correct = 0;
+    q.wrong = 0;
+    q.streak = 0;
+    q.bestStreak = 0;
+    q.missedIds = [];
+    q.restoredIds = new Set();
+    q.hintShown = false;
+    q.lastResult = null;
+    q.phase = q.queue.length > 0 ? 'question' : 'empty';
+
+    renderQuiz();
+  }
+
+  function showQuizView(phase) {
+    el.quizEmpty.classList.toggle('hidden', phase !== 'empty');
+    el.quizQuestion.classList.toggle('hidden', phase !== 'question');
+    el.quizFeedback.classList.toggle('hidden', phase !== 'feedback');
+    el.quizSummary.classList.toggle('hidden', phase !== 'summary');
+
+    el.quizQControls.classList.toggle('hidden', phase !== 'question');
+    el.quizFbControls.classList.toggle('hidden', phase !== 'feedback');
+    el.quizSumControls.classList.toggle('hidden', phase !== 'summary');
+  }
+
+  function renderQuiz() {
+    updateHeaderAndStats();
+    const q = state.quiz;
+    showQuizView(q.phase);
+
+    if (q.phase === 'empty') {
+      const anyGlobalLearned = state.learned.size > 0;
+      if (state.chapter !== 0 && anyGlobalLearned) {
+        const chObj = DATA.chapters.find((c) => c.id === state.chapter);
+        el.quizEmptyTitle.textContent = 'Bu Bölümde Öğrenilen Fiil Yok';
+        el.quizEmptyDesc.textContent = `"${chObj ? chObj.titleTr : 'Bu bölüm'}" içinde henüz öğrendiğin fiil yok; ama toplam ${state.learned.size} öğrenilmiş fiilin var.`;
+        el.btnQuizEmptyAll.classList.remove('hidden');
+      } else {
+        el.quizEmptyTitle.textContent = 'Henüz Öğrenilen Fiil Yok';
+        el.quizEmptyDesc.textContent = 'Önce kartlar bölümünde bildiğin fiilleri “Öğrendim!” olarak işaretle; sonra burada Türkçe veya İngilizce yazarak kendini test et.';
+        el.btnQuizEmptyAll.classList.add('hidden');
+      }
+      return;
+    }
+
+    if (q.phase === 'question') {
+      const verb = VERB_BY_ID.get(q.queue[q.index]);
+      if (!verb) {
+        finishQuizEarly();
+        return;
+      }
+      el.qCounter.textContent = `Soru ${q.index + 1} / ${q.queue.length}`;
+      el.qStreak.textContent = `🔥 ${q.streak} Seri`;
+      const chObj = DATA.chapters.find((c) => c.id === verb.ch);
+      el.qChapter.textContent = chObj ? `Bölüm ${verb.ch} • ${chObj.titleTr}` : `Chapter ${verb.ch} • ${verb.chTitle}`;
+
+      el.qVerb.textContent = verb.pt;
+      el.qVerb.className = 'q-verb' + (verb.pt.length >= 13 ? ' pt-sm' : verb.pt.length >= 10 ? ' pt-md' : '');
+
+      el.quizInput.value = '';
+      el.quizInput.classList.remove('is-shake');
+
+      // Reset hint visual state
+      el.qHintImg.src = verb.img;
+      updateQuizHintUI(verb);
+
+      // Focus input smoothly (skip on small touch screens only if unwanted? Actually desktop + explicit tap feels snappy)
+      setTimeout(() => {
+        if (state.mode === 'quiz' && state.quiz.phase === 'question') {
+          try { el.quizInput.focus({ preventScroll: true }); } catch {}
+        }
+      }, 40);
+      return;
+    }
+
+    if (q.phase === 'feedback' && q.lastResult) {
+      const r = q.lastResult;
+      const v = r.verb;
+      el.fbStamp.textContent = r.correct ? '✓ DOĞRU CEVAP!' : (r.skipped ? '→ PAS GEÇİLDİ' : '✕ TAM DEĞİL');
+      el.fbStamp.className = `res-stamp ${r.correct ? 'ok' : 'bad'}`;
+
+      el.fbVerb.textContent = v.pt;
+      if (r.correct) {
+        el.fbUserChip.className = 'user-ans-chip ok';
+        el.fbUserChip.textContent = `✓ ${r.userText}`;
+      } else if (r.skipped) {
+        el.fbUserChip.className = 'user-ans-chip bad';
+        el.fbUserChip.textContent = 'Cevap yazılmadı';
+      } else {
+        el.fbUserChip.className = 'user-ans-chip bad';
+        el.fbUserChip.innerHTML = `✗ <s>${escapeHtml(r.userText)}</s>`;
+      }
+
+      if (r.correct && r.matchKind === 'typo') {
+        el.fbNote.textContent = 'Küçük yazım farkı kabul edildi ✓';
+        el.fbNote.className = 'fb-note is-ok';
+      } else if (r.correct && r.matchKind === 'ascii') {
+        el.fbNote.textContent = 'Türkçe karakter farkı kabul edildi ✓';
+        el.fbNote.className = 'fb-note is-ok';
+      } else if (!r.correct) {
+        const stillUnlearned = !state.learned.has(v.id);
+        el.fbNote.textContent = stillUnlearned
+          ? '↺ Öğrenilenlerden çıkarıldı — tekrar destesine eklendi'
+          : '✓ Öğrenildi olarak geri alındı';
+        el.fbNote.className = stillUnlearned ? 'fb-note' : 'fb-note is-ok';
+      } else {
+        el.fbNote.className = 'fb-note hidden';
+      }
+
+      el.fbTr.textContent = v.tr;
+      el.fbEn.textContent = v.en;
+      el.fbImg.src = v.img;
+      el.fbImg.alt = `${v.pt} — ${v.tr}`;
+
+      const isLast = q.index + 1 >= q.queue.length;
+      el.btnQuizNext.textContent = isLast ? 'Sonucu Gör →' : 'Sonraki Soru →';
+
+      const canRestore = !r.correct && !state.learned.has(v.id);
+      el.btnFbKeep.classList.toggle('hidden', !canRestore);
+      return;
+    }
+
+    if (q.phase === 'summary') {
+      const answered = q.answered;
+      const pct = answered > 0 ? Math.round((q.correct / answered) * 100) : 0;
+      const passed = pct >= 70;
+
+      el.sumPct.textContent = `%${pct}`;
+      el.sumSealSub.textContent = passed ? 'APROVADO' : 'TEKRAR';
+      el.sumSeal.classList.toggle('is-low', !passed);
+
+      const finishedAll = answered >= q.totalLearnedAtStart;
+      el.sumTitle.textContent = finishedAll ? 'Tekrar Tamamlandı!' : 'Test Sonlandırıldı';
+      el.sumSub.textContent = `${q.totalLearnedAtStart} öğrenilen fiilden ${answered} tanesini cevapladın • ${q.correct} doğru, ${q.wrong} yanlış`;
+
+      el.sumCorrect.textContent = String(q.correct);
+      el.sumWrong.textContent = String(q.wrong);
+      el.sumStreak.textContent = `🔥 ${q.bestStreak}`;
+
+      if (q.missedIds.length > 0) {
+        el.sumMissedSec.classList.remove('hidden');
+        el.sumMissedHdr.textContent = `Öğrenilenlerden Çıkarılanlar (${q.missedIds.length})`;
+        el.sumMissedList.innerHTML = q.missedIds.map((id) => {
+          const v = VERB_BY_ID.get(id);
+          if (!v) return '';
+          const restored = state.learned.has(id);
+          return `
+            <div class="missed-row">
+              <div class="missed-word">
+                <strong>${escapeHtml(v.pt)}</strong>
+                <span>${escapeHtml(v.tr)}</span>
+              </div>
+              <button type="button" class="requeue-pill ${restored ? 'is-restored' : ''}" data-toggle-learned="${id}">
+                ${restored ? '✓ Öğrenildi' : 'Destede • Geri al'}
+              </button>
+            </div>
+          `;
+        }).join('');
+
+        el.sumMissedList.querySelectorAll('[data-toggle-learned]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const vid = parseInt(btn.dataset.toggleLearned, 10);
+            if (state.learned.has(vid)) {
+              state.learned.delete(vid);
+            } else {
+              state.learned.add(vid);
+            }
+            Storage.saveLearned(state.learned);
+            CloudSync.scheduleSave();
+            renderQuiz();
+          });
+        });
+
+        el.btnSumRetry.textContent = `Yanlışları Tekrarla (${q.missedIds.length})`;
+      } else {
+        el.sumMissedSec.classList.add('hidden');
+        el.sumMissedList.innerHTML = '';
+        el.btnSumRetry.textContent = 'Yeni Tekrar Başlat';
+      }
+    }
+  }
+
+  function updateQuizHintUI(verb) {
+    const shown = state.quiz.hintShown;
+    el.btnQuizHint.classList.toggle('is-open', shown);
+    el.btnQuizHint.setAttribute('aria-pressed', String(shown));
+    el.quizHintPreview.classList.toggle('is-revealed', shown);
+    if (shown) {
+      const hintLetter = QUIZ_MATCHER ? QUIZ_MATCHER.getHintLetter(verb) : '';
+      el.qHintTitle.textContent = hintLetter ? `İlk Harf: ${hintLetter}` : 'Görsel İpucu Açıldı';
+      el.qHintSub.textContent = 'Görsele bakıp anlamını Türkçe veya İngilizce yaz';
+    } else {
+      el.qHintTitle.textContent = 'Görsel İpucu Gizli';
+      el.qHintSub.textContent = 'Takılırsan “İpucu”na dokunarak görseli aç';
+    }
+  }
+
+  function revealQuizHint() {
+    if (state.mode !== 'quiz' || state.quiz.phase !== 'question') return;
+    const verb = VERB_BY_ID.get(state.quiz.queue[state.quiz.index]);
+    if (!verb) return;
+    state.quiz.hintShown = !state.quiz.hintShown;
+    updateQuizHintUI(verb);
+  }
+
+  function submitQuizAnswer(isSkip = false) {
+    if (state.mode !== 'quiz' || state.quiz.phase !== 'question') return;
+    const q = state.quiz;
+    const verb = VERB_BY_ID.get(q.queue[q.index]);
+    if (!verb) return;
+
+    const raw = (el.quizInput.value || '').trim();
+    if (!isSkip && !raw) {
+      el.quizInput.classList.remove('is-shake');
+      void el.quizInput.offsetWidth;
+      el.quizInput.classList.add('is-shake');
+      el.quizInput.focus();
+      return;
+    }
+
+    AudioPlayer.stop();
+    const evalRes = isSkip
+      ? { correct: false, matchKind: 'skip', matchedLang: null }
+      : (QUIZ_MATCHER ? QUIZ_MATCHER.evaluate(verb, raw) : { correct: false, matchKind: 'wrong', matchedLang: null });
+
+    q.answered++;
+    let unlearned = false;
+
+    if (evalRes.correct) {
+      q.correct++;
+      q.streak++;
+      if (q.streak > q.bestStreak) q.bestStreak = q.streak;
+    } else {
+      q.wrong++;
+      q.streak = 0;
+      if (!q.missedIds.includes(verb.id)) {
+        q.missedIds.push(verb.id);
+      }
+      // User-requested behavior: automatically remove wrong/skipped verbs from learned set!
+      if (state.learned.has(verb.id)) {
+        state.learned.delete(verb.id);
+        Storage.saveLearned(state.learned);
+        CloudSync.scheduleSave();
+        unlearned = true;
+      }
+    }
+
+    q.lastResult = {
+      verb,
+      userText: raw,
+      skipped: isSkip,
+      correct: evalRes.correct,
+      matchKind: evalRes.matchKind,
+      unlearned
+    };
+    q.phase = 'feedback';
+    renderQuiz();
+  }
+
+  function restoreLastQuizVerb() {
+    const r = state.quiz.lastResult;
+    if (!r || r.correct || !r.verb) return;
+    state.learned.add(r.verb.id);
+    Storage.saveLearned(state.learned);
+    CloudSync.scheduleSave();
+    showToast(`"${r.verb.pt}" öğrenildi olarak korundu`);
+    renderQuiz();
+  }
+
+  function nextQuizQuestion() {
+    if (state.mode !== 'quiz' || state.quiz.phase !== 'feedback') return;
+    AudioPlayer.stop();
+    const q = state.quiz;
+    q.index++;
+    q.hintShown = false;
+    q.lastResult = null;
+    if (q.index >= q.queue.length) {
+      q.phase = 'summary';
+    } else {
+      q.phase = 'question';
+    }
+    renderQuiz();
+  }
+
+  function finishQuizEarly() {
+    AudioPlayer.stop();
+    const q = state.quiz;
+    if (q.answered === 0) {
+      switchMode('cards');
+      return;
+    }
+    q.phase = 'summary';
+    renderQuiz();
   }
 
   /* ==================== CLOUD SYNC & GOOGLE IDENTITY SERVICES ==================== */
@@ -1252,6 +1684,9 @@
         Storage.savePrefs({ chapter: state.chapter, shuffle: state.shuffle });
         buildQueue();
         renderDeck();
+        if (state.mode === 'quiz') {
+          startQuizSession();
+        }
       }
     },
 
@@ -1396,6 +1831,9 @@
       el.googleSigninBtn.innerHTML = '';
       buildQueue();
       renderDeck();
+      if (state.mode === 'quiz') {
+        startQuizSession();
+      }
       if (!el.modal.classList.contains('hidden')) {
         renderChaptersList();
       }
@@ -1405,6 +1843,45 @@
   };
 
   /* ==================== EVENT WIRING ==================== */
+  el.tabModeCards.addEventListener('click', () => switchMode('cards'));
+  el.tabModeQuiz.addEventListener('click', () => switchMode('quiz'));
+
+  el.btnQuizEmptyCards.addEventListener('click', () => switchMode('cards'));
+  el.btnQuizEmptyAll.addEventListener('click', () => {
+    selectChapter(0);
+  });
+
+  el.quizForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitQuizAnswer(false);
+  });
+  el.btnQuizCheck.addEventListener('click', () => submitQuizAnswer(false));
+  el.btnQuizSkip.addEventListener('click', () => submitQuizAnswer(true));
+  el.btnQuizHint.addEventListener('click', revealQuizHint);
+  el.quizHintPreview.addEventListener('click', revealQuizHint);
+  el.btnQuizFinish.addEventListener('click', finishQuizEarly);
+  el.btnQuizFinishFb.addEventListener('click', finishQuizEarly);
+  el.btnFbKeep.addEventListener('click', restoreLastQuizVerb);
+  el.btnQuizNext.addEventListener('click', nextQuizQuestion);
+
+  el.btnQuizAudio.addEventListener('click', () => {
+    const v = VERB_BY_ID.get(state.quiz.queue[state.quiz.index]);
+    if (v) AudioPlayer.play(v, el.btnQuizAudio);
+  });
+  el.btnFbAudio.addEventListener('click', () => {
+    const v = state.quiz.lastResult && state.quiz.lastResult.verb;
+    if (v) AudioPlayer.play(v, el.btnFbAudio);
+  });
+
+  el.btnSumCards.addEventListener('click', () => switchMode('cards'));
+  el.btnSumRetry.addEventListener('click', () => {
+    if (state.quiz.missedIds.length > 0) {
+      startQuizSession(state.quiz.missedIds.slice());
+    } else {
+      startQuizSession();
+    }
+  });
+
   el.btnNotYet.addEventListener('click', () => commitSwipe('left'));
   el.btnLearned.addEventListener('click', () => commitSwipe('right'));
   el.btnUndo.addEventListener('click', undoLastAction);
@@ -1442,6 +1919,15 @@
       if (e.key === 'Escape') closeModal();
       return;
     }
+
+    if (state.mode === 'quiz') {
+      if (state.quiz.phase === 'feedback' && e.key === 'Enter') {
+        e.preventDefault();
+        nextQuizQuestion();
+      }
+      return;
+    }
+
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
       commitSwipe('left');
